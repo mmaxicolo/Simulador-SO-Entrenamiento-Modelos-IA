@@ -15,10 +15,24 @@ int main(int argc, char* argv[]) {
     char nombre_log[64];
     snprintf(nombre_log, sizeof(nombre_log), "core_%s.log", argv[2]);
 
-    
-    
     t_config* config = cargar_config(argv[1]);
     t_log* logger = iniciar_logger(nombre_log, "CORE", config);
+
+    char* ip_planificador = config_get_string_value(config, "IP_PLANIFICADOR");
+    char* puerto_planificador = config_get_string_value(config, "PUERTO_PLANIFICADOR");
+    char* ip_placa = config_get_string_value(config, "IP_PLACA");
+    char* puerto_placa = config_get_string_value(config, "PUERTO_PLACA");
+
+    //coneccion a planificador y placa
+    int fd_planificador = crear_conexion(ip_planificador, puerto_planificador);
+    if (enviar_handshake(fd_planificador, HANDSHAKE_CORE) == 0) {
+        log_info(logger, "## Conectado a Planificador exitosamente");
+    }
+
+    int fd_placa = crear_conexion(ip_placa, puerto_placa);
+    if (enviar_handshake(fd_placa, HANDSHAKE_CORE) == 0) {
+        log_info(logger, "## Conectado a Placa exitosamente");
+    }
 
     return 0;
 }
