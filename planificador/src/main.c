@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <utils/protocol.h>
 #include <pthread.h>
+#include <unistd.h>
+
 
 typedef struct {
     int fd_cliente;
@@ -22,7 +24,20 @@ void * atender_cliente(void* arg){
     op_code modulo_conectado = recibir_handshake(socket_cliente);
     log_info(logger, "## Módulo: %s", nombre_modulo(modulo_conectado));
 
+
+    while (1) {
+        t_paquete* paquete = recibir_paquete(socket_cliente);
+        if (paquete == NULL) break;           
+        if (paquete->codigo_operacion == MENSAJE) {
+            char* mensaje = buffer_leer_string(paquete->buffer);
+            log_info(logger, "## Mensaje recibido: %s", mensaje);
+            free(mensaje);
+        }
+        destruir_paquete(paquete);            
+    }
+    close(socket_cliente);                   
     return NULL;
+ 
 }
 
 
@@ -45,11 +60,19 @@ int main(int argc, char* argv[]) {
     int fd_placa = crear_conexion(ip_placa, puerto_placa);
     if (enviar_handshake(fd_placa, HANDSHAKE_PLANIFICADOR) == 0) {
         log_info(logger, "## Conectado a Placa exitosamente");
+        t_paquete* paquete = crear_paquete(MENSAJE);
+        agregar_string_a_paquete(paquete, "Planificador conectado a la placa");
+        enviar_paquete(fd_placa, paquete);
+        destruir_paquete(paquete);  
     }
 
     int fd_storage = crear_conexion(ip_storage, puerto_storage);
     if (enviar_handshake(fd_storage, HANDSHAKE_PLANIFICADOR) == 0) {
         log_info(logger, "## Conectado a Storage exitosamente");
+        t_paquete* paquete = crear_paquete(MENSAJE);
+        agregar_string_a_paquete(paquete, "Planificador conectado a storage");
+        enviar_paquete(fd_storage, paquete);
+        destruir_paquete(paquete);
     }
     
     // levantar servidor

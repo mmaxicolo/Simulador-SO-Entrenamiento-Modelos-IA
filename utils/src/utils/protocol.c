@@ -2,6 +2,8 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
 
 int enviar_handshake(int socket, op_code codigo_modulo) {
     uint8_t codigo = (uint8_t)codigo_modulo;
@@ -33,6 +35,108 @@ char* nombre_modulo(op_code codigo) {
     switch (codigo) {
         case HANDSHAKE_PLANIFICADOR: return "PLANIFICADOR";
         case HANDSHAKE_CORE: return "CORE";
+        case HANDSHAKE_OK: return "OK";
+        case HANDSHAKE_ERROR: return "ERROR";
         default: return "DESCONOCIDO";
     }
+}
+
+
+t_paquete* crear_paquete(op_code codigo_operacion) {
+    t_paquete* paquete = malloc(sizeof(t_paquete));
+    paquete->codigo_operacion = codigo_operacion;
+    paquete->buffer = malloc(sizeof(t_buffer));
+    paquete->buffer->tamanio = 0;
+    paquete->buffer->offset = 0;
+    paquete->buffer->stream = NULL;
+    return paquete;
+}
+
+void agregar_a_paquete(t_paquete* paquete, void* valor, uint32_t tamanio) {
+    paquete->buffer->stream = realloc(paquete->buffer->stream,
+                                      paquete->buffer->tamanio + tamanio);
+    memcpy(paquete->buffer->stream + paquete->buffer->tamanio, valor, tamanio);
+    paquete->buffer->tamanio += tamanio;
+}
+
+void agregar_uint32_a_paquete(t_paquete* paquete, uint32_t valor) {
+    agregar_a_paquete(paquete, &valor, sizeof(uint32_t));
+}
+
+void agregar_string_a_paquete(t_paquete* paquete, char* string) {
+    agregar_uint32_a_paquete(paquete, strlen(string) + 1);
+    agregar_a_paquete(paquete, string, strlen(string) + 1);
+}
+
+void enviar_paquete(int socket, t_paquete* paquete) {
+    uint32_t tamanio_contenido= paquete->buffer ? paquete->buffer->tamanio : 0;
+    uint32_t total = sizeof(uint8_t) + sizeof(uint32_t) + tamanio_contenido;
+    void* datos = malloc(total);
+    uint32_t offset = 0;
+
+    memcpy(datos + offset, &(paquete->codigo_operacion), sizeof(uint8_t));
+    offset += sizeof(uint8_t);
+    memcpy(datos + offset, &tamanio_contenido, sizeof(uint32_t));
+    offset += sizeof(uint32_t);
+    if (tamanio_contenido > 0)
+        memcpy(datos + offset, paquete->buffer->stream, tamanio_contenido);
+
+    uint32_t enviados = 0;
+    while (enviados < total) {
+        int n = send(socket, datos + enviados, total - enviados, 0);
+        if (n <= 0) break;
+        enviados += n;
+    }
+    free(datos);
+}
+
+t_paquete* recibir_paquete(int socket) {
+    uint8_t op;
+    if (recv(socket, &op, sizeof(uint8_t), MSG_WAITALL) <= 0)
+        return NULL;
+
+    uint32_t size;
+    if (recv(socket, &size, sizeof(uint32_t), MSG_WAITALL) <= 0)
+        return NULL;
+
+    t_paquete* paquete = malloc(sizeof(t_paquete));
+    paquete->codigo_operacion = (op_code)op;
+    paquete->buffer = malloc(sizeof(t_buffer));
+    paquete->buffer->tamanio = size;
+    paquete->buffer->offset = 0;
+    paquete->buffer->stream = malloc(size);
+
+    uint32_t leidos = 0;
+    while (leidos < size) {
+        int n = recv(socket, paquete->buffer->stream + leidos, size - leidos, 0);
+        if (n <= 0) break;
+        leidos += n;
+    }
+    if (leidos < size) {      
+        destruir_paquete(paquete);
+        return NULL;
+    }
+    return paquete;
+}
+
+void destruir_paquete(t_paquete* paquete) {
+    if (paquete == NULL) { return; }  
+    free(paquete->buffer->stream);
+    free(paquete->buffer);
+    free(paquete);
+}
+
+uint32_t buffer_leer_uint32(t_buffer* buffer) {
+    uint32_t valor;
+    memcpy(&valor, buffer->stream + buffer->offset, sizeof(uint32_t));
+    buffer->offset += sizeof(uint32_t);
+    return valor;
+}
+
+char* buffer_leer_string(t_buffer* buffer) {
+    uint32_t largo = buffer_leer_uint32(buffer);
+    char* string = malloc(largo);
+    memcpy(string, buffer->stream + buffer->offset, largo);
+    buffer->offset += largo;
+    return string;
 }

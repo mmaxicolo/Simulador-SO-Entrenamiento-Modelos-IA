@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <utils/protocol.h>
 #include <pthread.h>
+#include <unistd.h>
+
 typedef struct {
     int fd_cliente;
     t_log* logger;
@@ -20,7 +22,18 @@ void * atender_cliente(void* arg){
 
     op_code modulo_conectado = recibir_handshake(socket_cliente);
     log_info(logger, "## Módulo: %s", nombre_modulo(modulo_conectado));
-
+    
+   while (1) {
+        t_paquete* paquete = recibir_paquete(socket_cliente);
+        if (paquete == NULL) break;          
+        if (paquete->codigo_operacion == MENSAJE) {
+            char* mensaje = buffer_leer_string(paquete->buffer);
+            log_info(logger, "## Mensaje recibido: %s", mensaje);
+            free(mensaje);
+        }
+        destruir_paquete(paquete);          
+    }
+    close(socket_cliente);               
     return NULL;
 }
 

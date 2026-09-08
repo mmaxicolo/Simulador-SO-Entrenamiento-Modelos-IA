@@ -1,4 +1,5 @@
 #include <utils/conexiones.h>
+#include <utils/protocol.h>
 #include <utils/logs.h>
 #include <commons/config.h>
 #include <stdio.h>
@@ -23,16 +24,29 @@ int main(int argc, char* argv[]) {
     char* ip_placa = config_get_string_value(config, "IP_PLACA");
     char* puerto_placa = config_get_string_value(config, "PUERTO_PLACA");
 
-    //coneccion a planificador y placa
+    //conexion a planificador y placa
     int fd_planificador = crear_conexion(ip_planificador, puerto_planificador);
     if (enviar_handshake(fd_planificador, HANDSHAKE_CORE) == 0) {
         log_info(logger, "## Conectado a Planificador exitosamente");
+        t_paquete* paquete = crear_paquete(MENSAJE);
+        agregar_string_a_paquete(paquete, "Core conectado al planificador");
+        enviar_paquete(fd_planificador, paquete);
+        destruir_paquete(paquete);
     }
 
     int fd_placa = crear_conexion(ip_placa, puerto_placa);
     if (enviar_handshake(fd_placa, HANDSHAKE_CORE) == 0) {
         log_info(logger, "## Conectado a Placa exitosamente");
+        t_paquete* paquete = crear_paquete(MENSAJE);
+        agregar_string_a_paquete(paquete, "Core conectado a la placa");
+        enviar_paquete(fd_placa, paquete);
+        destruir_paquete(paquete);
     }
 
+    while(1){
+        t_paquete* paquete = recibir_paquete(fd_planificador);
+        if (paquete == NULL) break;
+        destruir_paquete(paquete);
+    }
     return 0;
 }

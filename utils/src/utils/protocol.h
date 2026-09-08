@@ -7,8 +7,22 @@ typedef enum {
     HANDSHAKE_PLANIFICADOR = 1,
     HANDSHAKE_CORE,
     HANDSHAKE_OK,
-    HANDSHAKE_ERROR
+    HANDSHAKE_ERROR,
+    MENSAJE = 10,
 } op_code;
+
+typedef struct {
+    uint32_t tamanio;
+    uint32_t offset;
+    void* stream;
+} t_buffer;
+
+typedef struct {
+    op_code codigo_operacion;
+    t_buffer* buffer;
+} t_paquete;
+
+
 
 // Envía el código de identificación al conectarse
 int enviar_handshake(int socket, op_code codigo_modulo);
@@ -17,5 +31,17 @@ int enviar_handshake(int socket, op_code codigo_modulo);
 op_code recibir_handshake(int socket_cliente);
 
 char* nombre_modulo(op_code codigo);
+
+//paquetes
+t_paquete* crear_paquete(op_code codigo_operacion);
+void agregar_a_paquete(t_paquete* paquete, void* valor, uint32_t tamanio); 
+void agregar_uint32_a_paquete(t_paquete* paquete, uint32_t valor);
+void agregar_string_a_paquete(t_paquete* paquete, char* valor);
+void enviar_paquete(int socket, t_paquete* paquete);
+t_paquete* recibir_paquete(int socket_cliente);
+void destruir_paquete(t_paquete* paquete);
+
+uint32_t buffer_leer_uint32(t_buffer* buffer);
+char* buffer_leer_string(t_buffer* buffer);
 
 #endif
