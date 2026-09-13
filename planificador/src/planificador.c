@@ -125,6 +125,7 @@ int main(int argc, char* argv[]) {
     t_config* config = cargar_config(argv[1]);
     
     logger = iniciar_logger("planificador.log", "PLANIFICADOR", config);
+    
 
     char* ip_storage = config_get_string_value(config, "IP_STORAGE");
     char* puerto_storage = config_get_string_value(config, "PUERTO_STORAGE");

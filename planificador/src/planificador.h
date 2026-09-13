@@ -1,5 +1,5 @@
-#ifndef JOB_H_
-#define JOB_H_
+#ifndef PLANIFICADOR_H_
+#define PLANIFICADOR_H_
 
 #include <stdint.h>
 #include <pthread.h>
@@ -29,7 +29,8 @@ typedef struct {
     int jid;
     t_estado_job estado;
     t_contexto_ejecucion contexto;
-    int fd_core_asignado;   // -1 si no está ejecutando en ningún Core
+    int fd_core_asignado;
+    char* path_pseudocodigo;   // nombre del archivo de instrucciones del Job
 } t_job;
 
 // ---- Colas por estado ----
@@ -43,10 +44,9 @@ extern pthread_mutex_t mutex_cola_blocked;
 
 extern t_log* logger;
 
-typedef struct {
-    int jid;
-    t_estado_job estado;
-    t_contexto_ejecucion contexto;
-    int fd_core_asignado;
-    char* path_pseudocodigo;   // nombre del archivo de instrucciones del Job
-} t_job;
+t_job* crear_job(char* path_pseudocodigo);
+void bloquear_job(t_job* job, char* motivo_bloqueo);
+void desbloquear_job(t_job* job);
+void finalizar_job(t_job* job, char* motivo_fin);
+
+#endif
