@@ -6,6 +6,7 @@
 #include <utils/protocol.h>
 #include <pthread.h>
 #include <unistd.h>
+#include "planificador.h"
 
 
 typedef struct {
