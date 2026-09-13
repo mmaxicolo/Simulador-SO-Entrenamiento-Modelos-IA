@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <pthread.h>
 #include <commons/collections/list.h>
+#include <commons/log.h>
 
 // ---- Estados del Job (modelo de 5 estados) ----
 typedef enum {
@@ -39,3 +40,13 @@ extern t_list* cola_blocked;
 extern pthread_mutex_t mutex_cola_new;
 extern pthread_mutex_t mutex_cola_ready;
 extern pthread_mutex_t mutex_cola_blocked;
+
+extern t_log* logger;
+
+typedef struct {
+    int jid;
+    t_estado_job estado;
+    t_contexto_ejecucion contexto;
+    int fd_core_asignado;
+    char* path_pseudocodigo;   // nombre del archivo de instrucciones del Job
+} t_job;
