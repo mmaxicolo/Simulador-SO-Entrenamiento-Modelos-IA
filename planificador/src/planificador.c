@@ -6,6 +6,25 @@
 #include <utils/protocol.h>
 #include <pthread.h>
 #include <unistd.h>
+#include "planificador.h"
+#include <string.h>
+
+
+t_log* logger;
+
+t_list* cola_new;
+t_list* cola_ready;
+t_list* cola_blocked;
+
+pthread_mutex_t mutex_cola_new = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t mutex_cola_ready = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t mutex_cola_blocked = PTHREAD_MUTEX_INITIALIZER;
+
+t_list* todos_los_jobs;
+pthread_mutex_t mutex_todos_los_jobs = PTHREAD_MUTEX_INITIALIZER;
+
+int proximo_jid = 0;
+pthread_mutex_t mutex_proximo_jid = PTHREAD_MUTEX_INITIALIZER;
 
 
 typedef struct {
@@ -40,6 +59,60 @@ void * atender_cliente(void* arg){
  
 }
 
+void inicializar_estructuras_planificador(void) {
+    cola_new = list_create();
+    cola_ready = list_create();
+    cola_blocked = list_create();
+    todos_los_jobs = list_create();
+}
+
+t_job* crear_job(char* path_pseudocodigo) {
+    t_job* job = malloc(sizeof(t_job));
+
+    pthread_mutex_lock(&mutex_proximo_jid);
+    job->jid = proximo_jid++;
+    pthread_mutex_unlock(&mutex_proximo_jid);
+
+    job->estado = JOB_NEW;
+    job->fd_core_asignado = -1;
+    job->path_pseudocodigo = strdup(path_pseudocodigo);
+    memset(&job->contexto, 0, sizeof(t_contexto_ejecucion));
+
+    pthread_mutex_lock(&mutex_todos_los_jobs);
+    list_add(todos_los_jobs, job);
+    pthread_mutex_unlock(&mutex_todos_los_jobs);
+
+    pthread_mutex_lock(&mutex_cola_new);
+    list_add(cola_new, job);
+    pthread_mutex_unlock(&mutex_cola_new);
+
+    log_info(logger, "## (%d) Se crea el Job - Estado: NEW", job->jid);
+
+    return job;
+}
+
+t_job* buscar_job_por_jid(int jid) {
+    pthread_mutex_lock(&mutex_todos_los_jobs);
+    t_job* encontrado = NULL;
+    for (int i = 0; i < list_size(todos_los_jobs); i++) {
+        t_job* job = list_get(todos_los_jobs, i);
+        if (job->jid == jid) {
+            encontrado = job;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&mutex_todos_los_jobs);
+    return encontrado;
+}
+
+void finalizar_job(t_job* job, char* motivo_fin) {
+    pthread_mutex_lock(&mutex_todos_los_jobs);
+    list_remove_element(todos_los_jobs, job);
+    pthread_mutex_unlock(&mutex_todos_los_jobs);
+
+    free(job->path_pseudocodigo);
+    free(job);
+}
 
 
 int main(int argc, char* argv[]) {
@@ -47,9 +120,12 @@ int main(int argc, char* argv[]) {
         fprintf(stderr,"Uso: %s [archivo.config]\n", argv[0]);
         return 1;
     }
+    inicializar_estructuras_planificador();// lo colocamos acá porque no depende de nada
     
     t_config* config = cargar_config(argv[1]);
-    t_log* logger = iniciar_logger("planificador.log", "PLANIFICADOR", config);
+    
+    logger = iniciar_logger("planificador.log", "PLANIFICADOR", config);
+    
 
     char* ip_storage = config_get_string_value(config, "IP_STORAGE");
     char* puerto_storage = config_get_string_value(config, "PUERTO_STORAGE");
