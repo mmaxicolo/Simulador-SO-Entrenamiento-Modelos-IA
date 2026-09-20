@@ -256,8 +256,14 @@ void finalizar_job(t_job* job, char* motivo_fin) {
 
     t_estado_job estado_anterior = job->estado;
     job->estado = JOB_EXIT;
+
     log_info(logger, "## (%d) Pasa del estado %s al estado %s",
-              job->jid, nombre_estado(estado_anterior), nombre_estado(job->estado));
+    job->jid, nombre_estado(estado_anterior), nombre_estado(job->estado));
+
+    log_info(logger, "## (%d) finalizó su ejecución con motivo de %s. Estadísticas: <pendiente>",
+    job->jid, motivo_fin);
+
+   
 
     pthread_mutex_lock(&mutex_admision);
     jobs_admitidos--;
@@ -283,7 +289,16 @@ int main(int argc, char* argv[]) {
     grado_multiprogramacion = config_get_int_value(config, "GRADO_MULTIPROGRAMACION");
     
     logger = iniciar_logger("planificador.log", "PLANIFICADOR", config);
-    
+
+    // ---- Prueba propia temporal: Fase 1 completa sin Core real ----
+    for (int i = 0; i < 6; i++) {
+        crear_job("job_de_prueba.txt");
+    }
+
+    t_job* job_en_ejecucion = planificar_corto_plazo();
+    if (job_en_ejecucion != NULL) {
+    finalizar_job(job_en_ejecucion, "EXIT");
+    }  
 
     char* ip_storage = config_get_string_value(config, "IP_STORAGE");
     char* puerto_storage = config_get_string_value(config, "PUERTO_STORAGE");
