@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include "planificador.h"
 #include <string.h>
+#include <signal.h>
 
 
 t_log* logger;
@@ -278,6 +279,7 @@ void finalizar_job(t_job* job, char* motivo_fin) {
 
 
 int main(int argc, char* argv[]) {
+     signal(SIGPIPE, SIG_IGN);
     if ( argc < 3){
         fprintf(stderr,"Uso: %s [archivo.config]\n", argv[0]);
         return 1;
@@ -291,14 +293,14 @@ int main(int argc, char* argv[]) {
     logger = iniciar_logger("planificador.log", "PLANIFICADOR", config);
 
     // ---- Prueba propia temporal: Fase 1 completa sin Core real ----
-    for (int i = 0; i < 6; i++) {
-        crear_job("job_de_prueba.txt");
-    }
+    // for (int i = 0; i < 6; i++) {
+    //     crear_job("job_de_prueba.txt");
+    // }
 
-    t_job* job_en_ejecucion = planificar_corto_plazo();
-    if (job_en_ejecucion != NULL) {
-    finalizar_job(job_en_ejecucion, "EXIT");
-    }  
+    // t_job* job_en_ejecucion = planificar_corto_plazo();
+    // if (job_en_ejecucion != NULL) {
+    // finalizar_job(job_en_ejecucion, "EXIT");
+    // }  
 
     char* ip_storage = config_get_string_value(config, "IP_STORAGE");
     char* puerto_storage = config_get_string_value(config, "PUERTO_STORAGE");
