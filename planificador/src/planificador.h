@@ -1,9 +1,9 @@
 #ifndef PLANIFICADOR_H_
 #define PLANIFICADOR_H_
-
 #include <stdint.h>
 #include <pthread.h>
 #include <commons/collections/list.h>
+#include <utils/contexto_ejecucion.h>
 #include <commons/log.h>
 
 // ---- Estados del Job (modelo de 5 estados) ----
@@ -14,15 +14,6 @@ typedef enum {
     JOB_BLOCKED,
     JOB_EXIT
 } t_estado_job;
-
-
-// ---- Contexto de ejecución: copia de los registros del Core ----
-typedef struct {
-    uint32_t PC;
-    uint32_t P0, P1, P2, P3, P4, P5;
-    uint32_t AX, BX, CX, DX;
-    uint32_t E1, E2, E3;
-} t_contexto_ejecucion;
 
 // ---- Estructura administrativa del Job ----
 typedef struct {

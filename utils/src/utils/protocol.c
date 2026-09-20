@@ -133,6 +133,11 @@ uint32_t buffer_leer_uint32(t_buffer* buffer) {
     return valor;
 }
 
+void buffer_leer_bytes(t_buffer* buffer, void* destino, uint32_t tamanio) {
+    memcpy(destino, buffer->stream + buffer->offset, tamanio);
+    buffer->offset += tamanio;
+}
+
 char* buffer_leer_string(t_buffer* buffer) {
     uint32_t largo = buffer_leer_uint32(buffer);
     char* string = malloc(largo);

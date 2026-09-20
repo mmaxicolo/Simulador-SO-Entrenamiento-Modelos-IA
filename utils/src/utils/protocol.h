@@ -9,6 +9,8 @@ typedef enum {
     HANDSHAKE_OK,
     HANDSHAKE_ERROR,
     MENSAJE = 10,
+    DESPACHO_JOB,
+    CORE_LIBERADO,
 } op_code;
 
 typedef struct {
@@ -40,7 +42,7 @@ void agregar_string_a_paquete(t_paquete* paquete, char* valor);
 void enviar_paquete(int socket, t_paquete* paquete);
 t_paquete* recibir_paquete(int socket_cliente);
 void destruir_paquete(t_paquete* paquete);
-
+void buffer_leer_bytes(t_buffer* buffer, void* destino, uint32_t tamanio);
 uint32_t buffer_leer_uint32(t_buffer* buffer);
 char* buffer_leer_string(t_buffer* buffer);
 

@@ -30,6 +30,15 @@ int grado_multiprogramacion = 0;
 int jobs_admitidos = 0;
 pthread_mutex_t mutex_admision = PTHREAD_MUTEX_INITIALIZER;
 
+t_list* cores_libres;
+pthread_mutex_t mutex_cores_libres = PTHREAD_MUTEX_INITIALIZER;
+
+t_job* buscar_job_por_jid(int jid);
+void registrar_core_libre(int fd_core);
+void quitar_core_libre(int fd_core);
+void intentar_despachar(void);
+
+
 typedef struct {
     int fd_cliente;
     t_log* logger;
@@ -46,20 +55,41 @@ void * atender_cliente(void* arg){
     op_code modulo_conectado = recibir_handshake(socket_cliente);
     log_info(logger, "## Módulo: %s", nombre_modulo(modulo_conectado));
 
+    if (modulo_conectado != HANDSHAKE_CORE) {
+        close(socket_cliente);
+        return NULL;
+    }
+
+    registrar_core_libre(socket_cliente);
+    intentar_despachar();
 
     while (1) {
         t_paquete* paquete = recibir_paquete(socket_cliente);
-        if (paquete == NULL) break;           
+        if (paquete == NULL) break;
+
         if (paquete->codigo_operacion == MENSAJE) {
             char* mensaje = buffer_leer_string(paquete->buffer);
             log_info(logger, "## Mensaje recibido: %s", mensaje);
             free(mensaje);
         }
-        destruir_paquete(paquete);            
+        else if (paquete->codigo_operacion == CORE_LIBERADO) {
+            uint32_t jid = buffer_leer_uint32(paquete->buffer);
+            t_job* job = buscar_job_por_jid((int) jid);
+            if (job != NULL) {
+                buffer_leer_bytes(paquete->buffer, &job->contexto, sizeof(t_contexto_ejecucion));
+                job->fd_core_asignado = -1;
+            }
+            registrar_core_libre(socket_cliente);
+            intentar_despachar();
+        }
+
+        destruir_paquete(paquete);
     }
-    close(socket_cliente);                   
+
+    quitar_core_libre(socket_cliente);
+    close(socket_cliente);
     return NULL;
- 
+
 }
 
 void inicializar_estructuras_planificador(void) {
@@ -67,6 +97,7 @@ void inicializar_estructuras_planificador(void) {
     cola_ready = list_create();
     cola_blocked = list_create();
     todos_los_jobs = list_create();
+    cores_libres = list_create();
 }
 const char* nombre_estado(t_estado_job estado) {
     switch (estado) {
@@ -123,6 +154,59 @@ t_job* planificar_corto_plazo(void) {
               job->jid, nombre_estado(estado_anterior), nombre_estado(job->estado));
 
     return job;
+}
+void registrar_core_libre(int fd_core) {
+    int* fd = malloc(sizeof(int));
+    *fd = fd_core;
+
+    pthread_mutex_lock(&mutex_cores_libres);
+    list_add(cores_libres, fd);
+    pthread_mutex_unlock(&mutex_cores_libres);
+}
+
+void quitar_core_libre(int fd_core) {
+    pthread_mutex_lock(&mutex_cores_libres);
+    for (int i = 0; i < list_size(cores_libres); i++) {
+        int* fd = list_get(cores_libres, i);
+        if (*fd == fd_core) {
+            list_remove(cores_libres, i);
+            free(fd);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&mutex_cores_libres);
+}
+
+void despachar_job(t_job* job, int fd_core) {
+    t_paquete* paquete = crear_paquete(DESPACHO_JOB);
+    agregar_uint32_a_paquete(paquete, (uint32_t) job->jid);
+    agregar_a_paquete(paquete, &job->contexto, sizeof(t_contexto_ejecucion));
+    enviar_paquete(fd_core, paquete);
+    destruir_paquete(paquete);
+}
+
+void intentar_despachar(void) {
+    while (1) {
+        pthread_mutex_lock(&mutex_cores_libres);
+        if (list_is_empty(cores_libres)) {
+            pthread_mutex_unlock(&mutex_cores_libres);
+            return;
+        }
+        int* fd_core = list_remove(cores_libres, 0);
+        pthread_mutex_unlock(&mutex_cores_libres);
+
+        t_job* job = planificar_corto_plazo();
+        if (job == NULL) {
+            pthread_mutex_lock(&mutex_cores_libres);
+            list_add(cores_libres, fd_core);
+            pthread_mutex_unlock(&mutex_cores_libres);
+            return;
+        }
+
+        job->fd_core_asignado = *fd_core;
+        despachar_job(job, *fd_core);
+        free(fd_core);
+    }
 }
 
 t_job* crear_job(char* path_pseudocodigo) {
