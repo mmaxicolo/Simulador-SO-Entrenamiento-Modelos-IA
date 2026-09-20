@@ -26,6 +26,9 @@ pthread_mutex_t mutex_todos_los_jobs = PTHREAD_MUTEX_INITIALIZER;
 int proximo_jid = 0;
 pthread_mutex_t mutex_proximo_jid = PTHREAD_MUTEX_INITIALIZER;
 
+int grado_multiprogramacion = 0;
+int jobs_admitidos = 0;
+pthread_mutex_t mutex_admision = PTHREAD_MUTEX_INITIALIZER;
 
 typedef struct {
     int fd_cliente;
@@ -65,6 +68,44 @@ void inicializar_estructuras_planificador(void) {
     cola_blocked = list_create();
     todos_los_jobs = list_create();
 }
+const char* nombre_estado(t_estado_job estado) {
+    switch (estado) {
+        case JOB_NEW:     return "NEW";
+        case JOB_READY:   return "READY";
+        case JOB_EXEC:    return "EXEC";
+        case JOB_BLOCKED: return "BLOCKED";
+        case JOB_EXIT:    return "EXIT";
+    }
+    return "DESCONOCIDO";
+}
+
+void planificar_largo_plazo(void) {
+    pthread_mutex_lock(&mutex_admision);
+
+    while (jobs_admitidos < grado_multiprogramacion) {
+        pthread_mutex_lock(&mutex_cola_new);
+        if (list_is_empty(cola_new)) {
+            pthread_mutex_unlock(&mutex_cola_new);
+            break;
+        }
+        t_job* job = list_remove(cola_new, 0);
+        pthread_mutex_unlock(&mutex_cola_new);
+
+        jobs_admitidos++;
+
+        t_estado_job estado_anterior = job->estado;
+        job->estado = JOB_READY;
+
+        pthread_mutex_lock(&mutex_cola_ready);
+        list_add(cola_ready, job);
+        pthread_mutex_unlock(&mutex_cola_ready);
+
+        log_info(logger, "## (%d) Pasa del estado %s al estado %s",
+                  job->jid, nombre_estado(estado_anterior), nombre_estado(job->estado));
+    }
+
+    pthread_mutex_unlock(&mutex_admision);
+}
 
 t_job* crear_job(char* path_pseudocodigo) {
     t_job* job = malloc(sizeof(t_job));
@@ -87,6 +128,7 @@ t_job* crear_job(char* path_pseudocodigo) {
     pthread_mutex_unlock(&mutex_cola_new);
 
     log_info(logger, "## (%d) Se crea el Job - Estado: NEW", job->jid);
+    planificar_largo_plazo();   // <-- nuevo: intenta admitir Jobs esperando en NEW
 
     return job;
 }
@@ -110,8 +152,19 @@ void finalizar_job(t_job* job, char* motivo_fin) {
     list_remove_element(todos_los_jobs, job);
     pthread_mutex_unlock(&mutex_todos_los_jobs);
 
+    t_estado_job estado_anterior = job->estado;
+    job->estado = JOB_EXIT;
+    log_info(logger, "## (%d) Pasa del estado %s al estado %s",
+              job->jid, nombre_estado(estado_anterior), nombre_estado(job->estado));
+
+    pthread_mutex_lock(&mutex_admision);
+    jobs_admitidos--;
+    pthread_mutex_unlock(&mutex_admision);
+
     free(job->path_pseudocodigo);
     free(job);
+
+    planificar_largo_plazo();   // <-- nuevo: el lugar que se liberó puede admitir al siguiente en NEW
 }
 
 
@@ -123,6 +176,8 @@ int main(int argc, char* argv[]) {
     inicializar_estructuras_planificador();// lo colocamos acá porque no depende de nada
     
     t_config* config = cargar_config(argv[1]);
+
+    grado_multiprogramacion = config_get_int_value(config, "GRADO_MULTIPROGRAMACION");
     
     logger = iniciar_logger("planificador.log", "PLANIFICADOR", config);
     
