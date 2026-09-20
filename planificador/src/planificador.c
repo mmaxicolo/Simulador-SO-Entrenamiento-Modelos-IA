@@ -101,10 +101,28 @@ void planificar_largo_plazo(void) {
         pthread_mutex_unlock(&mutex_cola_ready);
 
         log_info(logger, "## (%d) Pasa del estado %s al estado %s",
-                  job->jid, nombre_estado(estado_anterior), nombre_estado(job->estado));
+        job->jid, nombre_estado(estado_anterior), nombre_estado(job->estado));
     }
 
     pthread_mutex_unlock(&mutex_admision);
+}
+
+t_job* planificar_corto_plazo(void) {
+    pthread_mutex_lock(&mutex_cola_ready);
+    if (list_is_empty(cola_ready)) {
+        pthread_mutex_unlock(&mutex_cola_ready);
+        return NULL;
+    }
+    t_job* job = list_remove(cola_ready, 0);
+    pthread_mutex_unlock(&mutex_cola_ready);
+
+    t_estado_job estado_anterior = job->estado;
+    job->estado = JOB_EXEC;
+
+    log_info(logger, "## (%d) Pasa del estado %s al estado %s",
+              job->jid, nombre_estado(estado_anterior), nombre_estado(job->estado));
+
+    return job;
 }
 
 t_job* crear_job(char* path_pseudocodigo) {
@@ -165,6 +183,7 @@ void finalizar_job(t_job* job, char* motivo_fin) {
     free(job);
 
     planificar_largo_plazo();   // <-- nuevo: el lugar que se liberó puede admitir al siguiente en NEW
+
 }
 
 
