@@ -7,16 +7,27 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-// Estructuras globales
+// VARIEBALES AUXILIARES PRIVADAS
 static t_dictionary* tabla_instrucciones_jobs = NULL;
 static pthread_mutex_t mutex_instrucciones_jobs = PTHREAD_MUTEX_INITIALIZER;
 static t_log* logger_placa = NULL;
 
-void memoria_instrucciones_init(t_log* logger){
-    tabla_instrucciones_jobs = dictionary_create();
-    logger_placa = logger;
+// FUNCIONES AUXILIARES PRIVADAS
+static char* jid_a_clave(uint32_t jid){
+    return string_itoa(jid);
 }
-
+static t_job_instrucciones* job_instrucciones_crear(uint32_t jid, char* contenido){
+    t_job_instrucciones* job = malloc(sizeof(t_job_instrucciones));
+    job->jid = jid;
+    job->instrucciones = string_split(contenido, "\n");
+    free(contenido);
+    job->cantidad = string_array_size(job->instrucciones);
+    return job;
+}
+static void job_instrucciones_destruir(t_job_instrucciones* job){
+    string_array_destroy(job->instrucciones); 
+    free(job);
+}
 static char * leer_archivo_completo(char* path){
     FILE* archivo = fopen(path,"r");
     if (archivo == NULL) {
@@ -36,69 +47,99 @@ static char * leer_archivo_completo(char* path){
     }
     
     return contenido;
-    
 }
-    
-bool crear_job(uint32_t jid, char* nombrearchivo, char* path_base){
-    char* path = string_from_format("%s%s", path_base, nombrearchivo);
+static bool ya_existe(char* clave){
+    pthread_mutex_lock(&mutex_instrucciones_jobs);
+    bool existe = dictionary_has_key(tabla_instrucciones_jobs, clave);
+    pthread_mutex_unlock(&mutex_instrucciones_jobs);
+    return existe;
+}
 
+// FUNCIONES DICCIONARIO
+static bool agregar_job_si_no_existe(char* clave, t_job_instrucciones* job){
+    pthread_mutex_lock(&mutex_instrucciones_jobs);
+    if (dictionary_has_key(tabla_instrucciones_jobs, clave)) {
+        log_warning(logger_placa, "El Job JID %u ya existe", jid);
+        pthread_mutex_unlock(&mutex_instrucciones_jobs);
+        return false;
+    }
+    dictionary_put(tabla_instrucciones_jobs, clave, job);
+    pthread_mutex_unlock(&mutex_instrucciones_jobs);
+    log_info(logger_placa, "## JID: %u - Job Creado", jid);
+    return true;
+}
+static char* obtener_instruccion_job(char* clave, uint32_t pc){
+    pthread_mutex_lock(&mutex_instrucciones_jobs);
+    t_job_instrucciones* job = dictionary_get(tabla_instrucciones_jobs, clave);
+   
+    char* linea = NULL;
+
+    if ( job != NULL && pc < job->cantidad){
+       linea = strdup(job->instrucciones[pc]);
+       log_info(logger_placa, "## JID: %s - Obtener instrucción: %u - Instrucción: %s", clave, pc, linea);
+    }
+    pthread_mutex_unlock(&mutex_instrucciones_jobs);
+    return linea;
+}
+static t_job_instrucciones* eliminar_job(char* clave){
+    pthread_mutex_lock(&mutex_instrucciones_jobs);
+    t_job_instrucciones* job = dictionary_remove(tabla_instrucciones_jobs, clave);
+    pthread_mutex_unlock(&mutex_instrucciones_jobs);
+    return job;
+}
+
+// MANEJO DE MEMORIA
+void memoria_instrucciones_init(t_log* logger){
+    tabla_instrucciones_jobs = dictionary_create();
+    logger_placa = logger;
+}
+void memoria_instrucciones_destroy(){
+    if (tabla_instrucciones_jobs != NULL) {
+        pthread_mutex_lock(&mutex_instrucciones_jobs);
+        dictionary_destroy_and_destroy_elements(
+            tabla_instrucciones_jobs, 
+            (void (*)(void*))job_instrucciones_destruir
+        );
+        tabla_instrucciones_jobs = NULL;
+        pthread_mutex_unlock(&mutex_instrucciones_jobs);
+    }
+}
+
+// OPERACIONES DE PLACA
+bool crear_job(uint32_t jid, char* nombrearchivo, char* path_base){
+    char* clave = jid_a_clave(jid);
+
+    char* path = string_from_format("%s%s", path_base, nombrearchivo);
     char* contenido = leer_archivo_completo(path);
     free(path); 
 
+    // --- VERIFICACION DE LECTURA ---
     if(contenido == NULL){
          log_error(logger_placa, "No se pudo abrir el script de JID %u", jid);
         return false;
     }
 
-    t_job_instrucciones* job = malloc(sizeof(t_job_instrucciones));
-    job->jid = jid;
-    job->instrucciones = string_split(contenido, "\n");
-    free(contenido);
-    job->cantidad = string_array_size(job->instrucciones);
+    t_job_instrucciones* job = job_instrucciones_crear(jid, contenido);
 
-
-
-    char * clave = string_itoa(jid);    
-    pthread_mutex_lock(&mutex_instrucciones_jobs);
-    dictionary_put(tabla_instrucciones_jobs, clave, job);
-    pthread_mutex_unlock(&mutex_instrucciones_jobs);
+    bool ok = agregar_job_si_no_existe(clave, job);
     free(clave);
 
-    log_info(logger_placa, "## JID: %u - Job Creado", jid);
     return true;
 }
-
 char* obtener_instruccion(uint32_t jid, uint32_t pc){
-
-    char * clave = string_itoa(jid);    
-    
-    pthread_mutex_lock(&mutex_instrucciones_jobs);
-    t_job_instrucciones* job = dictionary_get(tabla_instrucciones_jobs, clave);
-   
-    
-
-    char* linea = NULL;
-
-    if ( job != NULL && pc < job->cantidad){
-       linea = strdup(job->instrucciones[pc]);
-       log_info(logger_placa, "## JID: %u - Obtener instrucción: %u - Instrucción: %s", jid, pc, linea);
-    }
-    pthread_mutex_unlock(&mutex_instrucciones_jobs);
+    char * clave = jid_a_clave(jid);   
+    char* linea = obtener_instruccion_job(clave, pc);
     free(clave);
     return linea;
      
 }
-
 void finalizar_job(uint32_t jid){
-    char * clave = string_itoa(jid);  
-    pthread_mutex_lock(&mutex_instrucciones_jobs);
-    t_job_instrucciones* job = dictionary_remove(tabla_instrucciones_jobs, clave);
-    pthread_mutex_unlock(&mutex_instrucciones_jobs);
+    char * clave = jid_a_clave(jid); 
+    t_job_instrucciones* job = eliminar_job(clave);
     free(clave);
-    if ( job == NULL){
+    if (job == NULL){
         log_warning(logger_placa, "Se pidió finalizar el JID %u, que no existe", jid);
         return;
     }
-    string_array_destroy(job->instrucciones); 
-    free(job);
+    job_instrucciones_destruir(job);
 }

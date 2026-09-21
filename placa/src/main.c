@@ -8,18 +8,12 @@
 #include <unistd.h>
 #include "memoria_instrucciones.h"
 
+
 typedef struct {
     int fd_cliente;
     t_log* logger;
     char* path_instrucciones;
 } t_procesar_conexion_args;
-
-
-static void responder(int socket, op_code codigo_operacion){
-    t_paquete* respuesta = crear_paquete(codigo_operacion);
-    enviar_paquete(socket, respuesta);
-    destruir_paquete(respuesta);    
-}
 
 void * atender_cliente(void* arg){
 
@@ -34,51 +28,50 @@ void * atender_cliente(void* arg){
     
     while (1) {
         t_paquete* paquete = recibir_paquete(socket_cliente);
-        if (paquete == NULL) break;
-        switch (paquete->codigo_operacion)  {
-       
-
-        case PLACA_CREAR_JOB: {
-            uint32_t jid = buffer_leer_uint32(paquete->buffer);
-            char* nombre = buffer_leer_string(paquete->buffer);
-            bool ok = crear_job(jid,nombre,path_instrucciones);
-            free(nombre);
-            responder(socket_cliente, ok ? PLACA_OK : PLACA_ERROR);
-            break;
-        }
-            
-        case PLACA_OBTENER_INSTRUCCION: {
-            uint32_t jid = buffer_leer_uint32(paquete->buffer);
-            uint32_t pc = buffer_leer_uint32(paquete->buffer);
-            char* linea = obtener_instruccion(jid, pc);
-
-            if ( linea != NULL){
-                t_paquete* respuesta = crear_paquete(PLACA_OK);
-                agregar_string_a_paquete(respuesta,linea);
-                enviar_paquete(socket_cliente, respuesta);
-                destruir_paquete(respuesta);
-                free(linea);
-            }else{
-                responder(socket_cliente, PLACA_ERROR);
-            }
-            break;
-        }
-        case PLACA_FINALIZAR_JOB: {
-                uint32_t jid = buffer_leer_uint32(paquete->buffer);
-                finalizar_job(jid);
-                responder(socket_cliente,PLACA_OK);
-                break;
-            
-        }
-        case MENSAJE: {
-            char* mensaje = buffer_leer_string(paquete->buffer);
-            log_info(logger, "## Mensaje recibido: %s", mensaje);
-            free(mensaje);
-            break;
         
-        }   
-        default:
-            break;        
+        if (paquete == NULL) break;
+
+        op_code codigo = paquete->codigo_operacion;
+        t_buffer* buffer = paquete->buffer;
+        uint32_t jid = 0;
+        uint32_t pc = 0;
+        char* nombre_archivo = NULL;
+
+        switch (codigo)  {
+            case PLACA_CREAR_JOB: {
+                buffer_deserializar_crear_job(buffer, &jid, &nombre_archivo);
+                bool ok = crear_job(jid, nombre_archivo, path_instrucciones);
+                free(nombre_archivo);
+                responder_codigo(socket_cliente, ok ? PLACA_OK : PLACA_ERROR);
+                break;
+            }
+                
+            case PLACA_OBTENER_INSTRUCCION: {
+                buffer_deserializar_obtener_instruccion(buffer, &jid, &pc);
+                const char* linea = obtener_instruccion(jid, pc);
+
+                if ( linea != NULL){
+                    responder_instruccion(socket_cliente, linea);
+                    free(linea);
+                }else{
+                    responder_codigo(socket_cliente, PLACA_ERROR);
+                }
+                break;
+            }
+            case PLACA_FINALIZAR_JOB: {
+                    buffer_deserializar_finalizar_job(buffer, &jid);
+                    finalizar_job(jid);
+                    responder_codigo(socket_cliente, PLACA_OK);
+                    break;
+                
+            }
+            case MENSAJE: {
+                char* mensaje = buffer_leer_string(paquete->buffer);
+                log_info(logger, "## Mensaje recibido: %s", mensaje);
+                free(mensaje);
+                break;
+            }   
+            default: break;        
         }   
         destruir_paquete(paquete);
     }

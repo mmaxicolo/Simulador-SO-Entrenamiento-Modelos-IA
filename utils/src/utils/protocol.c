@@ -5,6 +5,16 @@
 #include <string.h>
 #include <stdlib.h>
 
+char* nombre_modulo(op_code codigo) {
+    switch (codigo) {
+        case HANDSHAKE_PLANIFICADOR: return "PLANIFICADOR";
+        case HANDSHAKE_CORE: return "CORE";
+        case HANDSHAKE_OK: return "OK";
+        case HANDSHAKE_ERROR: return "ERROR";
+        default: return "DESCONOCIDO";
+    }
+}
+
 int enviar_handshake(int socket, op_code codigo_modulo) {
     uint8_t codigo = (uint8_t)codigo_modulo;
     if (send(socket, &codigo, sizeof(uint8_t), 0) <= 0) {
@@ -30,17 +40,6 @@ op_code recibir_handshake(int socket_cliente) {
 
     return (op_code)codigo;
 }
-
-char* nombre_modulo(op_code codigo) {
-    switch (codigo) {
-        case HANDSHAKE_PLANIFICADOR: return "PLANIFICADOR";
-        case HANDSHAKE_CORE: return "CORE";
-        case HANDSHAKE_OK: return "OK";
-        case HANDSHAKE_ERROR: return "ERROR";
-        default: return "DESCONOCIDO";
-    }
-}
-
 
 t_paquete* crear_paquete(op_code codigo_operacion) {
     t_paquete* paquete = malloc(sizeof(t_paquete));
@@ -144,4 +143,29 @@ char* buffer_leer_string(t_buffer* buffer) {
     memcpy(string, buffer->stream + buffer->offset, largo);
     buffer->offset += largo;
     return string;
+}
+
+// Helpers específicos de protocolo para Placa
+void buffer_deserializar_crear_job(t_buffer* buffer, uint32_t* jid, char** nombre_archivo){
+    *jid = buffer_leer_uint32(paquete->buffer);
+    *nombre_archivo = buffer_leer_string(paquete->buffer);
+}
+void buffer_deserializar_obtener_instruccion(t_buffer* buffer, uint32_t* jid, uint32_t* pc){
+    *jid = buffer_leer_uint32(paquete->buffer);
+    *pc = buffer_leer_uint32(paquete->buffer);
+}
+void buffer_deserializar_finalizar_job(t_buffer* buffer, uint32_t* jid){
+    *jid = buffer_leer_uint32(paquete->buffer);
+}
+
+void responder_codigo(int socket_cliente, op_code codigo){
+    t_paquete* respuesta = crear_paquete(codigo);
+    enviar_paquete(socket_cliente, respuesta);
+    destruir_paquete(respuesta);   
+}
+void responder_instruccion(int socket_cliente, const char* instruccion){
+    t_paquete* respuesta = crear_paquete(PLACA_OK);
+    agregar_string_a_paquete(respuesta, (char*)instruccion);
+    enviar_paquete(socket_cliente, respuesta);
+    destruir_paquete(respuesta);
 }
