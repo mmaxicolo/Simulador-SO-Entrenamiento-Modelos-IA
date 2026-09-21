@@ -15,7 +15,6 @@ typedef struct {
 
 void memoria_instrucciones_init(t_log* logger);
 
-void memoria_instrucciones_destroy(t_log* logger);
 
 bool crear_job(uint32_t jid, char* nombrearchivo, char* path_base);
 

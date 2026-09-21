@@ -9,8 +9,19 @@ typedef enum {
     HANDSHAKE_OK,
     HANDSHAKE_ERROR,
     MENSAJE = 10,
-    DESPACHO_JOB,
+
+
+// PLACA ( 20-29)
+
+    PLACA_CREAR_JOB = 20,
+    PLACA_OBTENER_INSTRUCCION,
+    PLACA_FINALIZAR_JOB,
+    PLACA_OK,
+    PLACA_ERROR,
+
+    DESPACHO_JOB = 30
     CORE_LIBERADO,
+    
 } op_code;
 
 typedef struct {
