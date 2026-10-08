@@ -50,7 +50,7 @@ void * atender_cliente(void* arg){
                 
             case PLACA_OBTENER_INSTRUCCION: {
                 buffer_deserializar_obtener_instruccion(buffer, &jid, &pc);
-                const char* linea = obtener_instruccion(jid, pc);
+                 char* linea = obtener_instruccion(jid, pc);
 
                 if ( linea != NULL){
                     responder_instruccion(socket_cliente, linea);
