@@ -16,7 +16,12 @@ typedef enum {
     PLACA_ERROR,
     DESPACHO_JOB = 30,
     CORE_LIBERADO,
-    
+    INTERRRUPCION_QUANTUM,
+    SYSCALL_INIT_JOB,
+    SYSCALL_EXIT,
+    SYSCALL_IO,
+    SYSCALL_DUMP_MEMORY
+
 } op_code;
 
 typedef struct {

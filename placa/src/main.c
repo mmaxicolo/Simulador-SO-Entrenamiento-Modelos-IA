@@ -39,7 +39,9 @@ void * atender_cliente(void* arg){
 
         switch (codigo)  {
             case PLACA_CREAR_JOB: {
+                log_info(logger, "## [DEBUG-PLACA] Entró a PLACA_CREAR_JOB, codigo=%d", codigo);
                 buffer_deserializar_crear_job(buffer, &jid, &nombre_archivo);
+                log_info(logger, "## [DEBUG-PLACA] JID=%u archivo=%s", jid, nombre_archivo);
                 bool ok = crear_job(jid, nombre_archivo, path_instrucciones);
                 free(nombre_archivo);
                 responder_codigo(socket_cliente, ok ? PLACA_OK : PLACA_ERROR);
@@ -71,7 +73,9 @@ void * atender_cliente(void* arg){
                 free(mensaje);
                 break;
             }   
-            default: break;        
+            default: 
+    log_info(logger, "## [DEBUG-PLACA] op_code no manejado: %d", codigo);
+    break;       
         }   
         destruir_paquete(paquete);
     }

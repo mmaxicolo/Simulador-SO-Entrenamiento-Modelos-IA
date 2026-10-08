@@ -15,12 +15,21 @@ typedef enum {
     JOB_EXIT
 } t_estado_job;
 
+// ---- Motivo por el que un Core devuelve un Job al Planificador ----
+typedef enum {
+    MOTIVO_EXIT,            // el Job terminó por syscall EXIT
+    MOTIVO_QUANTUM,         // se acabó el quantum (desalojo por RR)
+    MOTIVO_INTERRUPCION     // una interrupción externa (futuro, no se usa en check 2)
+} t_motivo_liberacion;
+
+
 // ---- Estructura administrativa del Job ----
 typedef struct {
     int jid;
     t_estado_job estado;
     t_contexto_ejecucion contexto;
     int fd_core_asignado;
+    int quantum_restante;
     char* path_pseudocodigo;   // nombre del archivo de instrucciones del Job
 } t_job;
 

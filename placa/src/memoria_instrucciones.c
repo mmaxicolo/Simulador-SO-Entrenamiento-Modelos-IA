@@ -59,13 +59,13 @@ static bool ya_existe(char* clave){
 static bool agregar_job_si_no_existe(char* clave, t_job_instrucciones* job){
     pthread_mutex_lock(&mutex_instrucciones_jobs);
     if (dictionary_has_key(tabla_instrucciones_jobs, clave)) {
-        log_warning(logger_placa, "El Job JID %u ya existe", jid);
+        log_warning(logger_placa, "El Job JID %u ya existe", job->jid);
         pthread_mutex_unlock(&mutex_instrucciones_jobs);
         return false;
     }
     dictionary_put(tabla_instrucciones_jobs, clave, job);
     pthread_mutex_unlock(&mutex_instrucciones_jobs);
-    log_info(logger_placa, "## JID: %u - Job Creado", jid);
+    log_info(logger_placa, "## JID: %u - Job Creado", job->jid);
     return true;
 }
 static char* obtener_instruccion_job(char* clave, uint32_t pc){
