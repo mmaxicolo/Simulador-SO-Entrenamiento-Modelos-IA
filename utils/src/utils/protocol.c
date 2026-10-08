@@ -147,15 +147,15 @@ char* buffer_leer_string(t_buffer* buffer) {
 
 // Helpers específicos de protocolo para Placa
 void buffer_deserializar_crear_job(t_buffer* buffer, uint32_t* jid, char** nombre_archivo){
-    *jid = buffer_leer_uint32(paquete->buffer);
-    *nombre_archivo = buffer_leer_string(paquete->buffer);
+    *jid = buffer_leer_uint32(buffer);
+    *nombre_archivo = buffer_leer_string(buffer);
 }
 void buffer_deserializar_obtener_instruccion(t_buffer* buffer, uint32_t* jid, uint32_t* pc){
-    *jid = buffer_leer_uint32(paquete->buffer);
-    *pc = buffer_leer_uint32(paquete->buffer);
+    *jid = buffer_leer_uint32(buffer);
+    *pc = buffer_leer_uint32(buffer);
 }
 void buffer_deserializar_finalizar_job(t_buffer* buffer, uint32_t* jid){
-    *jid = buffer_leer_uint32(paquete->buffer);
+    *jid = buffer_leer_uint32(buffer);
 }
 
 void responder_codigo(int socket_cliente, op_code codigo){
