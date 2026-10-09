@@ -1,0 +1,135 @@
+#include <string.h>
+#include <utils/conexiones.h>
+#include <utils/protocol.h>
+#include <utils/logs.h>
+#include <commons/config.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <instrucciones.h>
+
+t_contexto_ejecucion* deserializar_contexto(t_buffer* buffer);
+t_contexto_ejecucion* deserializar_contexto(t_buffer* buffer) {
+    t_contexto_ejecucion* contexto = malloc(sizeof(t_contexto_ejecucion));
+    if (contexto == NULL) return NULL;
+
+    // 1. Leer identificador
+    contexto->JID = buffer_leer_uint32(buffer);
+
+    // 2. Leer registros de control e instrucciones
+    contexto->registros.PC = buffer_leer_uint32(buffer);
+    contexto->registros.AX = buffer_leer_uint32(buffer);
+    contexto->registros.BX = buffer_leer_uint32(buffer);
+    contexto->registros.CX = buffer_leer_uint32(buffer);
+    contexto->registros.DX = buffer_leer_uint32(buffer);
+
+    contexto->registros.E1 = buffer_leer_uint32(buffer);
+    contexto->registros.E2 = buffer_leer_uint32(buffer);
+    contexto->registros.E3 = buffer_leer_uint32(buffer);
+    contexto->registros.P0 = buffer_leer_uint32(buffer);
+    contexto->registros.P1 = buffer_leer_uint32(buffer);
+    contexto->registros.P2 = buffer_leer_uint32(buffer);
+    contexto->registros.P3 = buffer_leer_uint32(buffer);
+    contexto->registros.P4 = buffer_leer_uint32(buffer);
+    contexto->registros.P5 = buffer_leer_uint32(buffer);
+
+    return contexto;
+}
+
+uint32_t* obtener_puntero_registro(t_contexto_ejecucion* contexto, char* nombre_reg);
+
+t_instruccion_decodificada* decodificar_instruccion(char* linea);
+t_instruccion_decodificada* decodificar_instruccion(char* linea) {
+    t_instruccion_decodificada* decodificada = malloc(sizeof(t_instruccion_decodificada));
+    
+    // Separa la línea por espacios: parametros[0] es la operación
+    decodificada->parametros = string_split(linea, " ");
+    char* operacion = decodificada->parametros[0];
+
+    if (strcmp(operacion, "NOOP") == 0) decodificada->tipo = INS_NOOP;
+    else if (strcmp(operacion, "EXIT") == 0) decodificada->tipo = INS_EXIT;
+    else if (strcmp(operacion, "SET") == 0) decodificada->tipo = INS_SET;
+    else if (strcmp(operacion, "SUM") == 0) decodificada->tipo = INS_SUM;
+    else if (strcmp(operacion, "SUB") == 0) decodificada->tipo = INS_SUB;
+    else if (strcmp(operacion, "JNZ") == 0) decodificada->tipo = INS_JNZ;
+    else if (strcmp(operacion, "FORWARD") == 0) decodificada->tipo = INS_FORWARD;
+    else if (strcmp(operacion, "BACKWARD") == 0) decodificada->tipo = INS_BACKWARD;
+    else if (strcmp(operacion, "UPDATE") == 0) decodificada->tipo = INS_UPDATE;
+    else if (strcmp(operacion, "ALLOC") == 0) decodificada->tipo = INS_ALLOC;
+    else if (strcmp(operacion, "FREE") == 0) decodificada->tipo = INS_FREE;
+    else if (strcmp(operacion, "LOAD_BATCH") == 0) decodificada->tipo = INS_LOAD_BATCH;
+    else if (strcmp(operacion, "LABEL") == 0) decodificada->tipo = INS_LABEL;
+    else if (strcmp(operacion, "REPORT") == 0) decodificada->tipo = INS_REPORT;
+    else if (strcmp(operacion, "SAVE_CHECKPOINT") == 0) decodificada->tipo = INS_SAVE_CHECKPOINT;
+    else if (strcmp(operacion, "LOAD_CHECKPOINT") == 0) decodificada->tipo = INS_LOAD_CHECKPOINT;
+    else if (strcmp(operacion, "DELETE_CHECKPOINT") == 0) decodificada->tipo = INS_DELETE_CHECKPOINT;
+    else if (strcmp(operacion, "INIT_JOB") == 0) decodificada->tipo = INS_INIT_JOB;
+    else decodificada->tipo = INS_DESCONOCIDA;
+
+    return decodificada;
+}
+
+uint32_t* obtener_puntero_registro(t_contexto_ejecucion* contexto, char* nombre_reg) {
+    if (strcmp(nombre_reg, "PC") == 0) return &(contexto->registros.PC);
+    if (strcmp(nombre_reg, "AX") == 0) return &(contexto->registros.AX);
+    if (strcmp(nombre_reg, "BX") == 0) return &(contexto->registros.BX);
+    if (strcmp(nombre_reg, "CX") == 0) return &(contexto->registros.CX);
+    if (strcmp(nombre_reg, "DX") == 0) return &(contexto->registros.DX);
+    if (strcmp(nombre_reg, "E1") == 0) return &(contexto->registros.E1);
+    if (strcmp(nombre_reg, "E2") == 0) return &(contexto->registros.E2);
+    if (strcmp(nombre_reg, "E3") == 0) return &(contexto->registros.E3);
+    if (strcmp(nombre_reg, "P0") == 0) return &(contexto->registros.P0);
+    if (strcmp(nombre_reg, "P1") == 0) return &(contexto->registros.P1);
+    if (strcmp(nombre_reg, "P2") == 0) return &(contexto->registros.P2);
+    if (strcmp(nombre_reg, "P3") == 0) return &(contexto->registros.P3);
+    if (strcmp(nombre_reg, "P4") == 0) return &(contexto->registros.P4);
+    if (strcmp(nombre_reg, "P5") == 0) return &(contexto->registros.P5);
+    return NULL;
+}
+bool requiere_traducir(t_tipo_instruccion tipo );
+bool requiere_traducir(t_tipo_instruccion tipo ){
+    switch (tipo)
+    {
+    case INS_FORWARD:
+    case INS_BACKWARD:
+    case INS_UPDATE:
+    return true;
+    default:
+    return false;
+    }
+}
+
+void escribir_memoria_placa(uint32_t fd_placa, uint32_t JID, uint32_t dir, uint32_t* resultado){
+    t_paquete* paquete = crear_paquete(ESCRIBIR_MEMORIA);
+    agregar_uint32_a_paquete(paquete,JID);
+    agregar_uint32_a_paquete(paquete,dir);
+    agregar_uint32_a_paquete(paquete,*resultado);
+
+    enviar_paquete(fd_placa, paquete);
+    destruir_paquete(paquete);
+
+    t_paquete* respuesta = recibir_paquete(fd_placa);
+    destruir_paquete(respuesta);
+    return;
+}
+
+uint32_t leer_memoria_placa(uint32_t fd_placa,uint32_t JID,uint32_t dir,t_log* logger);
+uint32_t leer_memoria_placa(uint32_t fd_placa,uint32_t JID,uint32_t dir,t_log* logger){
+
+    t_paquete* paquete = crear_paquete(LEER_MEMORIA);
+    agregar_uint32_a_paquete(paquete,JID);
+    agregar_uint32_a_paquete(paquete,dir);
+
+    enviar_paquete(fd_placa, paquete);
+    destruir_paquete(paquete);
+
+    t_paquete* respuesta = recibir_paquete(fd_placa);
+    if (respuesta == NULL) {
+        log_error(logger, "Error al recibir respuesta de lectura de la Placa");
+        return 0;
+    }
+
+    uint32_t direccion = buffer_leer_uint32(paquete->buffer);
+    destruir_paquete(paquete);
+
+    return direccion;
+}
