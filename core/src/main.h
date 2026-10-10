@@ -60,7 +60,6 @@ t_instruccion_decodificada* decodificar_instruccion(char* linea) {
 }
 
 
-uint32_t* obtener_puntero_registro(t_contexto_job* contexto, char* nombre_reg);
 uint32_t* obtener_puntero_registro(t_contexto_job* contexto, char* nombre_reg) {
     if (strcmp(nombre_reg, "PC") == 0) return &(contexto->registros.PC);
     if (strcmp(nombre_reg, "AX") == 0) return &(contexto->registros.AX);
@@ -121,8 +120,8 @@ uint32_t leer_memoria_placa(uint32_t fd_placa,uint32_t JID,uint32_t dir,t_log* l
         return 0;
     }
 
-    uint32_t direccion = buffer_leer_uint32(paquete->buffer);
-    destruir_paquete(paquete);
+    uint32_t direccion = buffer_leer_uint32(respuesta->buffer);
+    destruir_paquete(respuesta);
 
     return direccion;
 }

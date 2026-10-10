@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 typedef struct {
+    uint32_t JID;
     uint32_t PC;
     uint32_t P0, P1, P2, P3, P4, P5;
     uint32_t AX, BX, CX, DX;

@@ -10,6 +10,10 @@
 #include "planificador.h"
 #include <string.h>
 #include <signal.h>
+#include <time.h>
+#include <stdbool.h>    
+#include <sys/time.h>   
+
 
 
 t_log* logger;
@@ -17,6 +21,7 @@ t_log* logger;
 t_list* cola_new;
 t_list* cola_ready;
 t_list* cola_blocked;
+
 
 pthread_mutex_t mutex_cola_new = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_cola_ready = PTHREAD_MUTEX_INITIALIZER;
@@ -35,11 +40,22 @@ pthread_mutex_t mutex_admision = PTHREAD_MUTEX_INITIALIZER;
 t_list* cores_libres;
 pthread_mutex_t mutex_cores_libres = PTHREAD_MUTEX_INITIALIZER;
 
+
 // ---- Planificador: quantum (RR) y fd de Placa ----
 int quantum = 0;
 int fd_placa = -1;
 pthread_mutex_t mutex_fd_placa = PTHREAD_MUTEX_INITIALIZER; 
 
+typedef struct {
+    int jid;
+    int fd_core;
+    int quantum_ms;
+    bool activo;                  // cuando pasa a false, el hilo termina solo
+    pthread_mutex_t m;            // protege 'activo'
+} t_timer_quantum;
+
+static t_list* timers_quantum = NULL;
+static pthread_mutex_t mutex_timers_quantum = PTHREAD_MUTEX_INITIALIZER;
 
 void registrar_core_libre(int fd_core);
 void quitar_core_libre(int fd_core);
@@ -47,6 +63,12 @@ void intentar_despachar(void);
 
 
 static void manejar_paquete_del_core(int socket_core, t_paquete* paquete);
+
+static uint64_t now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+}
 
 typedef struct {
     int fd_cliente;
@@ -100,6 +122,7 @@ void inicializar_estructuras_planificador(void) {
     cola_blocked = list_create();
     todos_los_jobs = list_create();
     cores_libres = list_create();
+  
 }
 const char* nombre_estado(t_estado_job estado) {
     switch (estado) {
@@ -128,6 +151,7 @@ void planificar_largo_plazo(void) {
 
         t_estado_job estado_anterior = job->estado;
         job->estado = JOB_READY;
+        gettimeofday(&job->timestamp_ready, NULL);
 
         pthread_mutex_lock(&mutex_cola_ready);
         list_add(cola_ready, job);
@@ -151,6 +175,7 @@ t_job* planificar_corto_plazo(void) {
 
     t_estado_job estado_anterior = job->estado;
     job->estado = JOB_EXEC;
+    job->exec_start_ms = now_ms();
 
     if (quantum > 0) {
         job->quantum_restante = quantum;
@@ -210,13 +235,59 @@ static t_job* buscar_job_por_jid(int jid) {
     return encontrado;
 }
 
+static t_timer_quantum* buscar_timer_locked(int jid_buscado) {
+    if (timers_quantum == NULL) return NULL;
+    for (int i = 0; i < list_size(timers_quantum); i++) {
+        t_timer_quantum* t = list_get(timers_quantum, i);
+        if (t->jid == jid_buscado) return t;
+    }
+    return NULL;
+}
+
+static void* rutina_timer_quantum(void* arg) {
+    t_timer_quantum* t = (t_timer_quantum*) arg;
+
+    pthread_mutex_lock(&t->m);
+    int fd = t->fd_core;
+    int q_ms = t->quantum_ms;
+    pthread_mutex_unlock(&t->m);
+
+    int restante = q_ms;
+    while (restante > 0) {
+        pthread_mutex_lock(&t->m);
+        bool sigue = t->activo;
+        pthread_mutex_unlock(&t->m);
+        if (!sigue) return NULL;
+
+        int chunk = (restante > 50) ? 50 : restante;
+        usleep((useconds_t)chunk * 1000);
+        restante -= chunk;
+    }
+
+    // chequeo final: si lo desactivaron mientras dormía, no mando
+    pthread_mutex_lock(&t->m);
+    bool sigue_activo = t->activo;
+    pthread_mutex_unlock(&t->m);
+    if (!sigue_activo) return NULL;
+
+    // Construyo un paquete "vacío" (buffer size 0) y mando el op_code solo.
+    // Esto es exactamente lo que enviar_paquete/protocol.c soporta en la línea 71-90.
+    t_paquete* p = crear_paquete(INTERRRUPCION_QUANTUM);
+    enviar_paquete(fd, p);
+    destruir_paquete(p);
+
+    log_info(logger, "## (%d) Interrupción enviada al Core %d (fin de quantum)", t->jid, fd);
+    return NULL;
+}
+
 static void enviar_a_placa_crear_job(t_job* job) {
     pthread_mutex_lock(&mutex_fd_placa);
     int fd = fd_placa;
     pthread_mutex_unlock(&mutex_fd_placa);
 
-        log_info(logger, "## [DEBUG] enviar_a_placa_crear_job JID=%d fd=%d path=%s", job->jid, fd, job->path_pseudocodigo);
-        
+    log_info(logger, "## [DEBUG] enviar_a_placa_crear_job JID=%d fd=%d path=%s",
+             job->jid, fd, job->path_pseudocodigo);
+
     if (fd < 0) {
         log_warning(logger, "## No hay conexión con Placa, no se carga el script del JID %d", job->jid);
         return;
@@ -227,6 +298,39 @@ static void enviar_a_placa_crear_job(t_job* job) {
     agregar_string_a_paquete(p, job->path_pseudocodigo);
     enviar_paquete(fd, p);
     destruir_paquete(p);
+
+    t_paquete* resp = recibir_paquete(fd);
+    if (resp == NULL) {
+        log_error(logger, "## Placa no respondió al crear JID %d", job->jid);
+        return;
+    }
+    if (resp->codigo_operacion != PLACA_OK) {
+        log_error(logger, "## Placa rechazó la creación del JID %d (no se cargó el script)", job->jid);
+        destruir_paquete(resp);
+        return;
+    }
+    destruir_paquete(resp);
+}
+
+static void enviar_a_placa_finalizar_job(int jid) {
+    pthread_mutex_lock(&mutex_fd_placa);
+    int fd = fd_placa;
+    pthread_mutex_unlock(&mutex_fd_placa);
+
+    if (fd < 0) {
+        log_warning(logger, "## No hay conexión con Placa para finalizar JID %d", jid);
+        return;
+    }
+
+    t_paquete* p = crear_paquete(PLACA_FINALIZAR_JOB);
+    agregar_uint32_a_paquete(p, (uint32_t) jid);
+    enviar_paquete(fd, p);
+    destruir_paquete(p);
+
+    t_paquete* resp = recibir_paquete(fd);
+    if (resp != NULL) {
+        destruir_paquete(resp);
+    }
 }
 
 void despachar_job(t_job* job, int fd_core) {
@@ -256,6 +360,9 @@ void intentar_despachar(void) {
         }
 
         job->fd_core_asignado = *fd_core;
+        if (quantum > 0) {
+            lanzar_timer_quantum(job->jid, *fd_core, quantum);
+        }
         despachar_job(job, *fd_core);
         free(fd_core);
     }
@@ -272,6 +379,8 @@ t_job* crear_job(char* path_pseudocodigo) {
     job->fd_core_asignado = -1;
     job->path_pseudocodigo = strdup(path_pseudocodigo);
     memset(&job->contexto, 0, sizeof(t_contexto_ejecucion));
+    gettimeofday(&job->timestamp_new, NULL);
+    
 
     pthread_mutex_lock(&mutex_todos_los_jobs);
     list_add(todos_los_jobs, job);
@@ -302,15 +411,28 @@ void finalizar_job(t_job* job, char* motivo_fin) {
     log_info(logger, "## (%d) Pasa del estado %s al estado %s",
     job->jid, nombre_estado(estado_anterior), nombre_estado(job->estado));
 
-    log_info(logger, "## (%d) finalizó su ejecución con motivo de %s. Estadísticas: <pendiente>",
-    job->jid, motivo_fin);
+    struct timeval ahora;
+gettimeofday(&ahora, NULL);
 
+uint64_t t_total_ms = (ahora.tv_sec - job->timestamp_new.tv_sec) * 1000
+                    + (ahora.tv_usec - job->timestamp_new.tv_usec) / 1000;
+
+uint64_t t_new_ms = 0;
+if (job->timestamp_ready.tv_sec != 0) {
+    t_new_ms = (job->timestamp_ready.tv_sec - job->timestamp_new.tv_sec) * 1000
+             + (job->timestamp_ready.tv_usec - job->timestamp_new.tv_usec) / 1000;
+}
+
+log_info(logger, "## (%d) finalizó su ejecución con motivo de %s. Estadísticas: "
+                  "t_total_ejec=%lu ms - t_espera_READY=%lu ms - t_en_NEW=%lu ms",
+    job->jid, motivo_fin, t_total_ms, job->tiempo_total_ready_ms, t_new_ms);
    
 
     pthread_mutex_lock(&mutex_admision);
     jobs_admitidos--;
     pthread_mutex_unlock(&mutex_admision);
 
+    enviar_a_placa_finalizar_job(job->jid);
     free(job->path_pseudocodigo);
     free(job);
 
@@ -330,7 +452,15 @@ static void manejar_paquete_del_core(int socket_core, t_paquete* paquete) {
         }
 
         buffer_leer_bytes(paquete->buffer, &job->contexto, sizeof(t_contexto_ejecucion));
+
+        if (job->fd_core_asignado != socket_core && job->fd_core_asignado != -1) {
+            log_warning(logger, "## JID %d - CORE_LIBERADO de Core %d, asignado a Core %d - descartado",
+                        job->jid, socket_core, job->fd_core_asignado);
+            return;
+        }
+
         job->fd_core_asignado = -1;
+        detener_timer_quantum((int) jid);
 
         log_info(logger, "## (%d) - Solicitó syscall: CORE_LIBERADO", job->jid);
         log_info(logger, "## (%d) - Desalojado por fin de quantum", job->jid);
@@ -362,8 +492,16 @@ static void manejar_paquete_del_core(int socket_core, t_paquete* paquete) {
     if (codigo == SYSCALL_EXIT) {
         uint32_t jid = buffer_leer_uint32(paquete->buffer);
         t_job* job = buscar_job_por_jid((int) jid);
+
+        if (job != NULL && job->fd_core_asignado != socket_core && job->fd_core_asignado != -1) {
+            log_warning(logger, "## JID %d - SYSCALL_EXIT de Core %d, asignado a Core %d - descartado",
+                        (int)jid, socket_core, job->fd_core_asignado);
+            return;
+        }
+
         if (job != NULL) {
             log_info(logger, "## (%d) - Solicitó syscall: EXIT", job->jid);
+            detener_timer_quantum(job->jid);
             finalizar_job(job, "EXIT");
             intentar_despachar();
         }
@@ -394,10 +532,68 @@ int cargar_jobs_desde_config(t_config* config) {
     return cargados;
 }
 
+
+void lanzar_timer_quantum(int jid, int fd_core, int quantum_ms) {
+    if (quantum_ms <= 0) return;
+    if (fd_core < 0) return;
+
+    t_timer_quantum* t = malloc(sizeof(t_timer_quantum));
+    t->jid = jid;
+    t->fd_core = fd_core;
+    t->quantum_ms = quantum_ms;
+    t->activo = true;
+    pthread_mutex_init(&t->m, NULL);
+
+    pthread_mutex_lock(&mutex_timers_quantum);
+    if (timers_quantum == NULL) timers_quantum = list_create();
+    t_timer_quantum* existente = buscar_timer_locked(jid);
+    if (existente != NULL) {
+        pthread_mutex_lock(&existente->m);
+        existente->activo = false;
+        pthread_mutex_unlock(&existente->m);
+        list_remove_element(timers_quantum, existente);
+        free(existente);
+    }
+    list_add(timers_quantum, t);
+    pthread_mutex_unlock(&mutex_timers_quantum);
+
+    pthread_t hilo;
+    pthread_create(&hilo, NULL, rutina_timer_quantum, t);
+    pthread_detach(hilo);
+}
+
+void detener_timer_quantum(int jid) {
+    pthread_mutex_lock(&mutex_timers_quantum);
+    t_timer_quantum* t = buscar_timer_locked(jid);
+    if (t != NULL) {
+        pthread_mutex_lock(&t->m);
+        t->activo = false;
+        pthread_mutex_unlock(&t->m);
+        list_remove_element(timers_quantum, t);
+        free(t);
+    }
+    pthread_mutex_unlock(&mutex_timers_quantum);
+}
+
+void destruir_timers_quantum(void) {
+    pthread_mutex_lock(&mutex_timers_quantum);
+    if (timers_quantum != NULL) {
+        for (int i = 0; i < list_size(timers_quantum); i++) {
+            t_timer_quantum* t = list_get(timers_quantum, i);
+            pthread_mutex_lock(&t->m);
+            t->activo = false;
+            pthread_mutex_unlock(&t->m);
+        }
+        list_destroy_and_destroy_elements(timers_quantum, free);
+        timers_quantum = NULL;
+    }
+    pthread_mutex_unlock(&mutex_timers_quantum);
+}
+
 int main(int argc, char* argv[]) {
      signal(SIGPIPE, SIG_IGN);
-    if ( argc < 3){
-        fprintf(stderr,"Uso: %s [archivo.config]\n", argv[0]);
+    if ( argc < 2){
+        fprintf(stderr,"Uso: %s [archivo.config] [script_inicial_opcional]\n", argv[0]);
         return 1;
     }
     inicializar_estructuras_planificador();// lo colocamos acá porque no depende de nada
@@ -459,6 +655,10 @@ int main(int argc, char* argv[]) {
     extern int cargar_jobs_desde_config(t_config* config);
     cargar_jobs_desde_config(config);
 
+    if (argc >= 3 && argv[2] != NULL) {
+    log_info(logger, "## Creando Job inicial desde argv[2]: %s", argv[2]);
+    crear_job(argv[2]);
+}
 
 
      while(1) {
