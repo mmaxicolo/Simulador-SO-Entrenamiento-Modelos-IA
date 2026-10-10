@@ -22,9 +22,7 @@ typedef enum {
     SYSCALL_IO,
     SYSCALL_DUMP_MEMORY,
     LEER_PAGINA,
-    SOLICITA_INSTRUCCION,
     LEER_MEMORIA,
-    INICIAR_JOB,
     SOLICITA_MARCO,
     ESCRIBIR_MEMORIA,
 } op_code;
@@ -39,31 +37,6 @@ typedef struct {
     op_code codigo_operacion;
     t_buffer* buffer;
 } t_paquete;
-
-typedef struct {
-    uint32_t PC;
-    uint32_t AX;
-    uint32_t BX;
-    uint32_t CX;
-    uint32_t DX;
-    uint32_t E1;
-    uint32_t E2;
-    uint32_t E3;
-    uint32_t P0;
-    uint32_t P1;
-    uint32_t P2;
-    uint32_t P3;
-    uint32_t P4;
-    uint32_t P5;
-} t_registros_cpu;
-
-// Contexto de ejecución que viaja entre Planificador y Core
-typedef struct {
-    uint32_t JID;               // Job ID 
-    t_registros_cpu registros; // Contenedor de PC y registros
-} t_contexto_ejecucion;
-
-
 
 char* nombre_modulo(op_code codigo);
 

@@ -1,3 +1,4 @@
+#include <sys/socket.h>
 #include <string.h>
 #include <utils/conexiones.h>
 #include <utils/protocol.h>
@@ -6,10 +7,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <instrucciones.h>
+#include <utils/contexto_ejecucion.h>
 
-t_contexto_ejecucion* deserializar_contexto(t_buffer* buffer);
-t_contexto_ejecucion* deserializar_contexto(t_buffer* buffer) {
-    t_contexto_ejecucion* contexto = malloc(sizeof(t_contexto_ejecucion));
+// Contexto de ejecución que viaja entre Planificador y Core
+typedef struct {
+    uint32_t JID;               // Job ID 
+    t_contexto_ejecucion registros; // Contenedor de PC y registros
+} t_contexto_job;
+
+
+t_contexto_job* deserializar_contexto(t_buffer* buffer);
+t_contexto_job* deserializar_contexto(t_buffer* buffer) {
+    t_contexto_job* contexto = malloc(sizeof(t_contexto_job));
     if (contexto == NULL) return NULL;
 
     // 1. Leer identificador
@@ -34,8 +43,6 @@ t_contexto_ejecucion* deserializar_contexto(t_buffer* buffer) {
 
     return contexto;
 }
-
-uint32_t* obtener_puntero_registro(t_contexto_ejecucion* contexto, char* nombre_reg);
 
 t_instruccion_decodificada* decodificar_instruccion(char* linea);
 t_instruccion_decodificada* decodificar_instruccion(char* linea) {
@@ -68,7 +75,9 @@ t_instruccion_decodificada* decodificar_instruccion(char* linea) {
     return decodificada;
 }
 
-uint32_t* obtener_puntero_registro(t_contexto_ejecucion* contexto, char* nombre_reg) {
+
+uint32_t* obtener_puntero_registro(t_contexto_job* contexto, char* nombre_reg);
+uint32_t* obtener_puntero_registro(t_contexto_job* contexto, char* nombre_reg) {
     if (strcmp(nombre_reg, "PC") == 0) return &(contexto->registros.PC);
     if (strcmp(nombre_reg, "AX") == 0) return &(contexto->registros.AX);
     if (strcmp(nombre_reg, "BX") == 0) return &(contexto->registros.BX);

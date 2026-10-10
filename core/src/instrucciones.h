@@ -17,7 +17,8 @@ typedef enum {
     INS_LOAD_CHECKPOINT,
     INS_DELETE_CHECKPOINT,
     INS_INIT_JOB,
-    INS_DESCONOCIDA
+    INS_DESCONOCIDA,
+    INS_EXIT,
 } t_tipo_instruccion;
 
 typedef struct {
