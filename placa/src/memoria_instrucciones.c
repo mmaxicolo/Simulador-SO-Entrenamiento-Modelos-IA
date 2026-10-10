@@ -13,6 +13,8 @@ static t_dictionary* tabla_instrucciones_jobs = NULL;
 static pthread_mutex_t mutex_instrucciones_jobs = PTHREAD_MUTEX_INITIALIZER;
 static t_log* logger_placa = NULL;
 
+static char* obtener_instruccion_job(char* clave, uint32_t pc);
+
 // // // // // // // // // // // //   FUNCIONES AUXILIARES PRIVADAS   // // // // // // // // // // // //
 
 static char* jid_a_clave(uint32_t jid){
@@ -43,12 +45,12 @@ static char * leer_archivo_completo(char* path){
     fseek(archivo,0,SEEK_SET);
 
     char* contenido = malloc(tamanio + 1);
-    size_t leidos = fread(contenido,1,tamanio,archivo); // dodnde guardar, tamanio c elemnto,cuantos elementos y archivo.
-    contenido[leidos] = '\0'; // ultima pos
+    size_t leidos = fread(contenido,1,tamanio,archivo);
+    contenido[leidos] = '\0';
     fclose(archivo);    
 
     while (leidos > 0 && (contenido[leidos - 1] == '\n')) {
-    contenido[--leidos] = '\0';
+        contenido[--leidos] = '\0';
     }
     
     return contenido;
@@ -56,7 +58,6 @@ static char * leer_archivo_completo(char* path){
 
 
 // // // // // // // // // // // //   FUNCIONES DICCIONARIO   // // // // // // // // // // // //
-
 
 static bool agregar_job_si_no_existe(char* clave, t_job_instrucciones* job){
     pthread_mutex_lock(&mutex_instrucciones_jobs);
@@ -116,16 +117,22 @@ void memoria_instrucciones_destroy(){
 bool crear_job(uint32_t jid, char* nombrearchivo, char* path_base){
     char* clave = jid_a_clave(jid);
 
-    char* path = string_from_format("%s%s", path_base, nombrearchivo);
-    char* contenido = leer_archivo_completo(path);
-    free(path); 
+    // Si el path ya es absoluto, usarlo tal cual (vino de argv[2] del Planificador).
+    // Si es relativo, concatenar con path_base (vino de un INIT_JOB del script).
+    bool es_absoluto = (nombrearchivo != NULL && nombrearchivo[0] != '\0'
+        && (nombrearchivo[0] == '/' || nombrearchivo[1] == ':'));
 
-    // --- VERIFICACION DE LECTURA ---
+    char* path = es_absoluto
+        ? strdup(nombrearchivo)
+        : string_from_format("%s%s", path_base, nombrearchivo);
+
+    char* contenido = leer_archivo_completo(path);
+    free(path);
 
     if(contenido == NULL){
-            log_error(logger_placa, "No se pudo abrir el script de JID %u", jid);
-            free(clave);
-            return false;
+        log_error(logger_placa, "No se pudo abrir el script de JID %u", jid);
+        free(clave);
+        return false;
     }
 
     t_job_instrucciones* job = job_instrucciones_crear(jid, contenido);
@@ -137,11 +144,10 @@ bool crear_job(uint32_t jid, char* nombrearchivo, char* path_base){
 }
 
 char* obtener_instruccion(uint32_t jid, uint32_t pc){
-    char * clave = jid_a_clave(jid);   
+    char* clave = jid_a_clave(jid);
     char* linea = obtener_instruccion_job(clave, pc);
     free(clave);
     return linea;
-     
 }
 
 void finalizar_job(uint32_t jid){
@@ -154,4 +160,3 @@ void finalizar_job(uint32_t jid){
     }
     job_instrucciones_destruir(job);
 }
-

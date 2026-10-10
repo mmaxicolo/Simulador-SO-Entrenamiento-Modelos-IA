@@ -50,21 +50,21 @@ int main(int argc, char* argv[]) {
     }
 
     while(1){
-    t_paquete* paquete = recibir_paquete(fd_planificador);
-    
-    if (paquete == NULL) {
-        log_info(logger, "El Planificador se desconectó. Finalizando Core.");
-        break;
-    }
-    
-    // deserealizacion del paquete y guardado de datos en el registro de contexto
-    t_contexto_job* contexto = deserializar_contexto(paquete->buffer);
-    destruir_paquete(paquete);
+        t_paquete* paquete = recibir_paquete(fd_planificador);
+
+        if (paquete == NULL) {
+            log_info(logger, "El Planificador se desconectó. Finalizando Core.");
+            break;
+        }
+
+        // deserealizacion del paquete y guardado de datos en el registro de contexto
+        t_contexto_job* contexto = deserializar_contexto(paquete->buffer);
+        destruir_paquete(paquete);
 
         bool job_en_ejecucion = true;
 
         while(job_en_ejecucion){
-            // -------------------------------      FETCH       ------------------------------- 
+            // -------------------------------      FETCH       -------------------------------
             // Envío datos a placa para identidicar la operacion
             t_paquete* solicita_instruccion = crear_paquete(PLACA_OBTENER_INSTRUCCION);//creo el paquete que envio para pedir la instruccion
             agregar_uint32_a_paquete(solicita_instruccion,contexto->JID);                                               // agrego el JID del paquete para enviar a la placa
@@ -82,8 +82,20 @@ int main(int argc, char* argv[]) {
                 return EXIT_FAILURE;
             }
 
-            char* instruccion = buffer_leer_string(respuesta->buffer);                                                  //lee la instruccion a ejecutar
-            
+            if (respuesta->codigo_operacion != PLACA_OK) {
+                log_error(logger, "## JID: %u - La Placa no devolvió instrucción para el PC %u",
+                          contexto->JID, contexto->registros.PC);
+                destruir_paquete(respuesta);
+                t_paquete* paquete_exit = crear_paquete(SYSCALL_EXIT);
+                agregar_uint32_a_paquete(paquete_exit, contexto->JID);
+                enviar_paquete(fd_planificador, paquete_exit);
+                destruir_paquete(paquete_exit);
+                job_en_ejecucion = false;
+                free(contexto);
+                break;
+            }
+            char* instruccion = buffer_leer_string(respuesta->buffer);
+            destruir_paquete(respuesta);
 
             // -------------------------------      DECODE      -------------------------------
             t_instruccion_decodificada* decodificada = decodificar_instruccion(instruccion);                            //Interpreta que instruccion ejecutar
@@ -111,18 +123,25 @@ int main(int argc, char* argv[]) {
                         return EXIT_FAILURE;
                     }
                     uint32_t marco = buffer_leer_uint32(respuesta->buffer);
-                    
+
                     //if(marco = no se que debo esperar para etectar que hubo page fault) hubo_page_fault = true;
 
                     dir_fisica[i-1] = (marco * tamanio_pagina) + desplazamiento;
                 }
-                
+
 
             }
-            
-        
+
+
             // -------------------------------      EXEC        -------------------------------
             bool hubo_jnz = false;
+
+            // Log "Ejecutando" pedido por el README del checkpoint 2
+            char* parametros_log = strchr(instruccion, ' ');
+            if (parametros_log != NULL) parametros_log++;
+            else parametros_log = "";
+            log_info(logger, "## JID: %d - Ejecutando: %s - %s", contexto->JID, decodificada->parametros[0], parametros_log);
+
             switch (decodificada->tipo) {
                 case INS_NOOP: break;
 
@@ -141,7 +160,7 @@ int main(int argc, char* argv[]) {
                 uint32_t valor_B = (pnt_registro_B != NULL) ? *pnt_registro_B : (uint32_t) atoi(decodificada->parametros[2]);
                 *pnt_registro_A += valor_B;
                 break;}
-                
+
                 case INS_SUB:{
                 uint32_t* pnt_registro_A = obtener_puntero_registro(contexto,decodificada->parametros[1]);
                 uint32_t* pnt_registro_B = obtener_puntero_registro(contexto,decodificada->parametros[2]);
@@ -158,12 +177,12 @@ int main(int argc, char* argv[]) {
                     hubo_jnz = true;
                 }
                 break;}
-                
+
                 case INS_FORWARD:{  //FORWARD P0 P1 P2 BX
-                char* reg_pesos = decodificada->parametros[1];      
-                char* reg_entrada = decodificada->parametros[2];    
-                char* reg_salida = decodificada->parametros[3];     
-                char* reg_acumulador = decodificada->parametros[4]; 
+                char* reg_pesos = decodificada->parametros[1];
+                char* reg_entrada = decodificada->parametros[2];
+                char* reg_salida = decodificada->parametros[3];
+                char* reg_acumulador = decodificada->parametros[4];
 
                 uint32_t dir_pesos = *obtener_puntero_registro(contexto, reg_pesos);
                 uint32_t dir_entrada = *obtener_puntero_registro(contexto, reg_entrada);
@@ -180,12 +199,12 @@ int main(int argc, char* argv[]) {
 
                 escribir_memoria_placa(fd_placa, contexto->JID, dir_salida, &(contexto->registros.E3));
                 break;}
-                
+
                 case INS_BACKWARD:{ //BACKWARD P0 P1 P2 BX
-                char* reg_pesos = decodificada->parametros[1];      
-                char* reg_entrada = decodificada->parametros[2];    
-                char* reg_salida = decodificada->parametros[3];     
-                char* reg_acumulador = decodificada->parametros[4]; 
+                char* reg_pesos = decodificada->parametros[1];
+                char* reg_entrada = decodificada->parametros[2];
+                char* reg_salida = decodificada->parametros[3];
+                char* reg_acumulador = decodificada->parametros[4];
 
                 uint32_t dir_pesos = *obtener_puntero_registro(contexto, reg_pesos);
                 uint32_t dir_entrada = *obtener_puntero_registro(contexto, reg_entrada);
@@ -204,11 +223,11 @@ int main(int argc, char* argv[]) {
                 break;}
 
                 case INS_UPDATE:{   //UPDATE P2 P3 P0
-                
-                char* reg_pesos = decodificada->parametros[1];      
-                char* reg_entrada = decodificada->parametros[2];    
-                char* reg_salida = decodificada->parametros[3];     
-                char* reg_acumulador = decodificada->parametros[4]; 
+
+                char* reg_pesos = decodificada->parametros[1];
+                char* reg_entrada = decodificada->parametros[2];
+                char* reg_salida = decodificada->parametros[3];
+                char* reg_acumulador = decodificada->parametros[4];
 
                 uint32_t dir_pesos = *obtener_puntero_registro(contexto, reg_pesos);
                 uint32_t dir_entrada = *obtener_puntero_registro(contexto, reg_entrada);
@@ -225,10 +244,10 @@ int main(int argc, char* argv[]) {
 
                 escribir_memoria_placa(fd_placa, contexto->JID, dir_salida, &(contexto->registros.E3));
                 break;}
-                
+
                 case INS_INIT_JOB:{
                 char* arch_ins = decodificada->parametros[1];
-                
+
                 t_paquete* paquete = crear_paquete(SYSCALL_INIT_JOB);
                 agregar_string_a_paquete(paquete, arch_ins);
                 agregar_uint32_a_paquete(paquete,contexto->JID);
@@ -238,7 +257,7 @@ int main(int argc, char* argv[]) {
                 if (respuesta == NULL) {
                     log_error(logger, "Error al recibir respuesta de lectura del Planificador");
                     return 0;
-                }   
+                }
                 destruir_paquete(respuesta);
 
                 break;}
@@ -269,15 +288,33 @@ int main(int argc, char* argv[]) {
 
             // Al final de la instrucción, liberar la memoria del split:
             string_array_destroy(decodificada->parametros);
-            free(instruccion);    
+            free(decodificada);
+            free(instruccion);
 
             // -------------------------------   CHECK INTERRUPT  -------------------------------
+            uint8_t byte_peek;
+            int bytes_recibidos = recv(fd_planificador, &byte_peek, 1, MSG_PEEK | MSG_DONTWAIT);
+
+            if (bytes_recibidos > 0) {
+                t_paquete* interrupt = recibir_paquete(fd_planificador);
+                if (interrupt != NULL && interrupt->codigo_operacion == INTERRRUPCION_QUANTUM) {
+                    log_info(logger, "## Interrupción recibida (fin de quantum) - JID: %d", contexto->JID);
+                    t_paquete* paquete_liberado = crear_paquete(CORE_LIBERADO);
+                    agregar_uint32_a_paquete(paquete_liberado, contexto->JID);
+                    agregar_a_paquete(paquete_liberado, &contexto->registros, sizeof(t_contexto_ejecucion));
+                    enviar_paquete(fd_planificador, paquete_liberado);
+                    destruir_paquete(paquete_liberado);
+                    job_en_ejecucion = false;
+                    free(contexto);
+                }
+                if (interrupt != NULL) destruir_paquete(interrupt);
+            }
 
         }
 
 
     }
 
-    
+
     return 0;
 }

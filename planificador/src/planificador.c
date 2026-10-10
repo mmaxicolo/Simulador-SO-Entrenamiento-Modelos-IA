@@ -651,6 +651,18 @@ int main(int argc, char* argv[]) {
     // leer quantum del config (0 = FIFO, >0 = RR)
     quantum = config_get_int_value(config, "RR_QUANTUM");
 
+        // leer algoritmo: si es FIFO, forzar quantum=0 para no lanzar timer
+    if (config_has_property(config, "ALGORITMO_PLANIFICACION")) {
+        char* algoritmo = config_get_string_value(config, "ALGORITMO_PLANIFICACION");
+        if (algoritmo != NULL && strcmp(algoritmo, "FIFO") == 0) {
+            quantum = 0;
+            log_info(logger, "## Algoritmo FIFO: timer de quantum deshabilitado");
+        } else if (algoritmo != NULL && strcmp(algoritmo, "RR") == 0) {
+            log_info(logger, "## Algoritmo RR: quantum=%d ms", quantum);
+        }
+        free(algoritmo);
+    }
+
     // cargar Jobs desde SCRIPTS= del config
     extern int cargar_jobs_desde_config(t_config* config);
     cargar_jobs_desde_config(config);
