@@ -23,23 +23,7 @@ t_contexto_job* deserializar_contexto(t_buffer* buffer) {
 
     // 1. Leer identificador
     contexto->JID = buffer_leer_uint32(buffer);
-
-    // 2. Leer registros de control e instrucciones
-    contexto->registros.PC = buffer_leer_uint32(buffer);
-    contexto->registros.AX = buffer_leer_uint32(buffer);
-    contexto->registros.BX = buffer_leer_uint32(buffer);
-    contexto->registros.CX = buffer_leer_uint32(buffer);
-    contexto->registros.DX = buffer_leer_uint32(buffer);
-
-    contexto->registros.E1 = buffer_leer_uint32(buffer);
-    contexto->registros.E2 = buffer_leer_uint32(buffer);
-    contexto->registros.E3 = buffer_leer_uint32(buffer);
-    contexto->registros.P0 = buffer_leer_uint32(buffer);
-    contexto->registros.P1 = buffer_leer_uint32(buffer);
-    contexto->registros.P2 = buffer_leer_uint32(buffer);
-    contexto->registros.P3 = buffer_leer_uint32(buffer);
-    contexto->registros.P4 = buffer_leer_uint32(buffer);
-    contexto->registros.P5 = buffer_leer_uint32(buffer);
+    buffer_leer_bytes(buffer, &contexto->registros, sizeof(t_contexto_ejecucion));
 
     return contexto;
 }

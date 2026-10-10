@@ -8,7 +8,6 @@
 #include <stdlib.h>
 #include <main.h>
 
-
 int main(int argc, char* argv[]) {
 
     if ( argc < 3){
@@ -27,7 +26,7 @@ int main(int argc, char* argv[]) {
     char* ip_placa = config_get_string_value(config, "IP_PLACA");
     char* puerto_placa = config_get_string_value(config, "PUERTO_PLACA");
 
-    uint32_t tamanio_pagina = 0;
+    // uint32_t tamanio_pagina = 0;
 
     //conexion a planificador y placa
     int fd_planificador = crear_conexion(ip_planificador, puerto_planificador);
@@ -46,17 +45,19 @@ int main(int argc, char* argv[]) {
         agregar_string_a_paquete(paquete, "Core conectado a la placa");
         enviar_paquete(fd_placa, paquete);
         destruir_paquete(paquete);
-        t_paquete* respuesta = recibir_paquete(fd_placa);
-        tamanio_pagina = buffer_leer_uint32(respuesta->buffer);
-        destruir_paquete(respuesta);
+        //t_paquete* respuesta = recibir_paquete(fd_placa);
+        //tamanio_pagina = buffer_leer_uint32(respuesta->buffer);
+       // destruir_paquete(respuesta);
     }
 
     while(1){
         t_paquete* paquete = recibir_paquete(fd_planificador);
+       
         if (paquete == NULL) {
             log_info(logger, "El Planificador se desconectó. Finalizando Core.");
             break;
         }
+        if (paquete->codigo_operacion != DESPACHO_JOB) { destruir_paquete(paquete); continue; }
         // deserealizacion del paquete y guardado de datos en el registro de contexto
         t_contexto_job* contexto = deserializar_contexto(paquete->buffer);
 
@@ -82,7 +83,20 @@ int main(int argc, char* argv[]) {
                 log_error(logger,"Error al recibir la instrucción desde la Placa");
                 return EXIT_FAILURE;
             }
+             // ---- NUEVO: la Placa no tiene instrucción para ese JID/PC ----
+            if (respuesta->codigo_operacion != PLACA_OK) {
+                log_error(logger, "## JID: %u - La Placa no devolvió instrucción para el PC %u",
+                          contexto->JID, contexto->registros.PC);
+                destruir_paquete(respuesta);
 
+                // Se finaliza el Job para que el Planificador no quede esperando
+                t_paquete* paquete = crear_paquete(SYSCALL_EXIT);
+                agregar_uint32_a_paquete(paquete, contexto->JID);
+                enviar_paquete(fd_planificador, paquete);
+                destruir_paquete(paquete);
+                free(contexto);
+                break;      // sale del while(job_en_ejecucion) y espera otro Job
+            }
             char* instruccion = buffer_leer_string(respuesta->buffer);                                                  //lee la instruccion a ejecutar
             destruir_paquete(respuesta);
 
@@ -91,35 +105,35 @@ int main(int argc, char* argv[]) {
 
             bool hubo_page_fault = false;
 
-            uint32_t dir_fisica[3];
+            // uint32_t dir_fisica[3];
 
-            if(requiere_traducir(decodificada->tipo)){                                                                  //requiere traduccion de dir. lógica a dir. física.
-                for(int i=1;i<=3;i++){
-                    uint32_t dir_logica = *obtener_puntero_registro(contexto, decodificada->parametros[i]);
+            // if(requiere_traducir(decodificada->tipo)){                                                                  //requiere traduccion de dir. lógica a dir. física.
+            //     for(int i=1;i<=3;i++){
+            //         uint32_t dir_logica = *obtener_puntero_registro(contexto, decodificada->parametros[i]);
 
-                    uint32_t nro_pagina     = floor(dir_logica / tamanio_pagina);
-                    uint32_t desplazamiento = dir_logica % tamanio_pagina;
+            //         uint32_t nro_pagina     = floor(dir_logica / tamanio_pagina);
+            //         uint32_t desplazamiento = dir_logica % tamanio_pagina;
 
-                    t_paquete* paquete = crear_paquete(SOLICITA_MARCO);
-                    agregar_uint32_a_paquete(paquete, contexto->JID);
-                    agregar_uint32_a_paquete(paquete, nro_pagina);
-                    enviar_paquete(fd_placa, paquete);
-                    destruir_paquete(paquete);
+            //         t_paquete* paquete = crear_paquete(SOLICITA_MARCO);
+            //         agregar_uint32_a_paquete(paquete, contexto->JID);
+            //         agregar_uint32_a_paquete(paquete, nro_pagina);
+            //         enviar_paquete(fd_placa, paquete);
+            //         destruir_paquete(paquete);
 
-                    t_paquete* respuesta = recibir_paquete(fd_placa);
-                    if(respuesta == NULL){
-                        log_error(logger,"Error al recibir la instrucción desde la Placa");
-                        return EXIT_FAILURE;
-                    }
-                    uint32_t marco = buffer_leer_uint32(respuesta->buffer);
+            //         t_paquete* respuesta = recibir_paquete(fd_placa);
+            //         if(respuesta == NULL){
+            //             log_error(logger,"Error al recibir la instrucción desde la Placa");
+            //             return EXIT_FAILURE;
+            //         }
+            //         uint32_t marco = buffer_leer_uint32(respuesta->buffer);
                     
-                    //if(marco = no se que debo esperar para etectar que hubo page fault) hubo_page_fault = true;
+            //         //if(marco = no se que debo esperar para etectar que hubo page fault) hubo_page_fault = true;
 
-                    dir_fisica[i-1] = (marco * tamanio_pagina) + desplazamiento;
-                }
+            //         dir_fisica[i-1] = (marco * tamanio_pagina) + desplazamiento;
+            //     }
                 
 
-            }
+            // }
             
             // -------------------------------      EXEC        -------------------------------
 
@@ -239,10 +253,19 @@ int main(int argc, char* argv[]) {
                     return 0;
                 }   
                 destruir_paquete(respuesta);
-
-                break;}
+                break;
+                }
                 case INS_EXIT: {
-                    log_info(logger, "## JID: %d - Ejecutando: EXIT - ", contexto->JID);
+                    // Contexto final, para comparar con resultados/individuales.md
+                    log_info(logger, "## JID: %u - Contexto final - PC: %u - AX: %u - BX: %u - CX: %u - DX: %u"
+                                     " - P0: %u - P1: %u - P2: %u - P3: %u - P4: %u - P5: %u - E1: %u - E2: %u - E3: %u",
+                             contexto->JID, contexto->registros.PC,
+                             contexto->registros.AX, contexto->registros.BX,
+                             contexto->registros.CX, contexto->registros.DX,
+                             contexto->registros.P0, contexto->registros.P1, contexto->registros.P2,
+                             contexto->registros.P3, contexto->registros.P4, contexto->registros.P5,
+                             contexto->registros.E1, contexto->registros.E2, contexto->registros.E3);
+
                     t_paquete* paquete = crear_paquete(SYSCALL_EXIT);
                     agregar_uint32_a_paquete(paquete, contexto->JID);
                     enviar_paquete(fd_planificador, paquete);
@@ -262,7 +285,7 @@ int main(int argc, char* argv[]) {
             string_array_destroy(decodificada->parametros);
             free(decodificada);
             free(instruccion);    
-
+            if (!job_en_ejecucion) break;
             // -------------------------------   CHECK INTERRUPT  -------------------------------
             uint8_t byte_peek;
             int bytes_recibidos = recv(fd_planificador, &byte_peek, 1, MSG_PEEK | MSG_DONTWAIT);
@@ -273,7 +296,7 @@ int main(int argc, char* argv[]) {
                     log_info(logger, "## Interrupción recibida");
                     t_paquete* paquete = crear_paquete(CORE_LIBERADO);
                     agregar_uint32_a_paquete(paquete, contexto->JID);
-                    agregar_a_paquete(paquete, contexto, sizeof(t_contexto_job));
+                    agregar_a_paquete(paquete, &contexto->registros, sizeof(t_contexto_ejecucion));
                     enviar_paquete(fd_planificador, paquete);
                     destruir_paquete(paquete);
                     job_en_ejecucion = false;

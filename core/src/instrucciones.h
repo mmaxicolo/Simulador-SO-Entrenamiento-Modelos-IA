@@ -1,3 +1,8 @@
+#ifndef CORE_INSTRUCCIONES_H_
+#define CORE_INSTRUCCIONES_H_
+
+
+
 typedef enum {
     INS_NOOP,
     INS_EXIT,
@@ -18,10 +23,10 @@ typedef enum {
     INS_DELETE_CHECKPOINT,
     INS_INIT_JOB,
     INS_DESCONOCIDA,
-    INS_EXIT,
 } t_tipo_instruccion;
 
 typedef struct {
     t_tipo_instruccion tipo;
     char** parametros; // Array de strings devuelto por string_split
 } t_instruccion_decodificada;
+#endif
