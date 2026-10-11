@@ -462,8 +462,9 @@ static void manejar_paquete_del_core(int socket_core, t_paquete* paquete) {
         job->fd_core_asignado = -1;
         detener_timer_quantum((int) jid);
 
-        log_info(logger, "## (%d) - Solicitó syscall: CORE_LIBERADO", job->jid);
+
         log_info(logger, "## (%d) - Desalojado por fin de quantum", job->jid);
+        log_info(logger, "## (%d) Pasa del estado EXEC al estado READY", job->jid);
 
         job->estado = JOB_READY;
         pthread_mutex_lock(&mutex_cola_ready);
@@ -477,8 +478,9 @@ static void manejar_paquete_del_core(int socket_core, t_paquete* paquete) {
 
     if (codigo == SYSCALL_INIT_JOB) {
         char* path = buffer_leer_string(paquete->buffer);
+        uint32_t jid_solicitante = buffer_leer_uint32(paquete->buffer); 
+        log_info(logger, "## (%d) - Solicitó syscall: INIT_JOB", jid_solicitante);
         t_job* nuevo = crear_job(path);
-        log_info(logger, "## (%d) - Solicitó syscall: INIT_JOB", nuevo->jid);
         free(path);
 
         t_paquete* resp = crear_paquete(SYSCALL_INIT_JOB);
@@ -503,6 +505,7 @@ static void manejar_paquete_del_core(int socket_core, t_paquete* paquete) {
             log_info(logger, "## (%d) - Solicitó syscall: EXIT", job->jid);
             detener_timer_quantum(job->jid);
             finalizar_job(job, "EXIT");
+            registrar_core_libre(socket_core);
             intentar_despachar();
         }
         return;
@@ -660,7 +663,6 @@ int main(int argc, char* argv[]) {
         } else if (algoritmo != NULL && strcmp(algoritmo, "RR") == 0) {
             log_info(logger, "## Algoritmo RR: quantum=%d ms", quantum);
         }
-        free(algoritmo);
     }
 
     // cargar Jobs desde SCRIPTS= del config
