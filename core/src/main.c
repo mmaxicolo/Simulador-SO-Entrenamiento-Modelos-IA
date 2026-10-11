@@ -27,7 +27,9 @@ int main(int argc, char* argv[]) {
     char* puerto_planificador = config_get_string_value(config, "PUERTO_PLANIFICADOR");
     char* ip_placa = config_get_string_value(config, "IP_PLACA");
     char* puerto_placa = config_get_string_value(config, "PUERTO_PLACA");
-    uint32_t tamanio_pagina = config_get_int_value(config, "TAM_PAGINA");
+    uint32_t tamanio_pagina = 0;   // se usa recién en el Check 3
+    if (config_has_property(config, "TAM_PAGINA"))
+        tamanio_pagina = config_get_int_value(config, "TAM_PAGINA");
 
 
     //conexion a planificador y placa
@@ -56,6 +58,7 @@ int main(int argc, char* argv[]) {
             log_info(logger, "El Planificador se desconectó. Finalizando Core.");
             break;
         }
+        if (paquete->codigo_operacion != DESPACHO_JOB) { destruir_paquete(paquete); continue; }
 
         // deserealizacion del paquete y guardado de datos en el registro de contexto
         t_contexto_job* contexto = deserializar_contexto(paquete->buffer);
@@ -70,7 +73,7 @@ int main(int argc, char* argv[]) {
             agregar_uint32_a_paquete(solicita_instruccion,contexto->JID);                                               // agrego el JID del paquete para enviar a la placa
             agregar_uint32_a_paquete(solicita_instruccion,contexto->registros.PC);                                      // agrego el PC del paquete para enviar a la placa
 
-            log_info(logger,"## FETCH - PID: %d - Program Counter: %d",contexto->JID,contexto->registros.PC);
+            log_info(logger, "## JID: %d - FETCH - Program Counter: %d", contexto->JID, contexto->registros.PC);
 
             enviar_paquete(fd_placa,solicita_instruccion);                                                              //Envía la solicitud
             destruir_paquete(solicita_instruccion);                                                                     //Destruye de manera local la solicitud
@@ -284,12 +287,14 @@ int main(int argc, char* argv[]) {
                 break;
             }
 
-            if(!hubo_page_fault && !hubo_jnz) contexto->registros.PC++;       //Aumenta el PC a la siguiente posicion de memoria si es que no hubo page fault o jnz
+            if(!hubo_page_fault && job_en_ejecucion && !hubo_jnz) contexto->registros.PC++;       //Aumenta el PC a la siguiente posicion de memoria si es que no hubo page fault o jnz
 
             // Al final de la instrucción, liberar la memoria del split:
             string_array_destroy(decodificada->parametros);
             free(decodificada);
             free(instruccion);
+            if (!job_en_ejecucion) break;
+
 
             // -------------------------------   CHECK INTERRUPT  -------------------------------
             uint8_t byte_peek;
@@ -298,7 +303,7 @@ int main(int argc, char* argv[]) {
             if (bytes_recibidos > 0) {
                 t_paquete* interrupt = recibir_paquete(fd_planificador);
                 if (interrupt != NULL && interrupt->codigo_operacion == INTERRRUPCION_QUANTUM) {
-                    log_info(logger, "## Interrupción recibida (fin de quantum) - JID: %d", contexto->JID);
+                    log_info(logger, "## Interrupción recibida");
                     t_paquete* paquete_liberado = crear_paquete(CORE_LIBERADO);
                     agregar_uint32_a_paquete(paquete_liberado, contexto->JID);
                     agregar_a_paquete(paquete_liberado, &contexto->registros, sizeof(t_contexto_ejecucion));
