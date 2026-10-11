@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include "memoria_instrucciones.h"
 
+static int retardo_memoria = 0;   // ms que espera la Placa antes de responder
 
 typedef struct {
     int fd_cliente;
@@ -50,7 +51,8 @@ void * atender_cliente(void* arg){
                 
             case PLACA_OBTENER_INSTRUCCION: {
                 buffer_deserializar_obtener_instruccion(buffer, &jid, &pc);
-                 char* linea = obtener_instruccion(jid, pc);
+                usleep(retardo_memoria * 1000);  // retardo de respuesta (ms -> microsegundos)
+                char* linea = obtener_instruccion(jid, pc);
 
                 if ( linea != NULL){
                     responder_instruccion(socket_cliente, linea);
@@ -60,6 +62,7 @@ void * atender_cliente(void* arg){
                 }
                 break;
             }
+
             case PLACA_FINALIZAR_JOB: {
                     buffer_deserializar_finalizar_job(buffer, &jid);
                     finalizar_job(jid);
@@ -96,6 +99,8 @@ int main(int argc, char* argv[]) {
     memoria_instrucciones_init(logger);
     char* puerto = config_get_string_value(config,"PUERTO_ESCUCHA");
     char* path_instrucciones = config_get_string_value(config,"PATH_INSTRUCCIONES");
+     if (config_has_property(config, "RETARDO_MEMORIA"))
+        retardo_memoria = config_get_int_value(config, "RETARDO_MEMORIA");
     int socket_servidor = iniciar_servidor(puerto);
 
     log_info(logger, "## Servidor placa conectado exitosamente. ");
