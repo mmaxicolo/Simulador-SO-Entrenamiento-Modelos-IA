@@ -1,0 +1,65 @@
+#ifndef PLANIFICADOR_H_
+#define PLANIFICADOR_H_
+#include <stdint.h>
+#include <pthread.h>
+#include <commons/collections/list.h>
+#include <utils/contexto_ejecucion.h>
+#include <commons/log.h>
+#include <sys/time.h> 
+
+// ---- Estados del Job (modelo de 5 estados) ----
+typedef enum {
+    JOB_NEW,
+    JOB_READY,
+    JOB_EXEC,
+    JOB_BLOCKED,
+    JOB_EXIT
+} t_estado_job;
+
+// ---- Motivo por el que un Core devuelve un Job al Planificador ----
+typedef enum {
+    MOTIVO_EXIT,            // el Job terminó por syscall EXIT
+    MOTIVO_QUANTUM,         // se acabó el quantum (desalojo por RR)
+    MOTIVO_INTERRUPCION     // una interrupción externa (futuro, no se usa en check 2)
+} t_motivo_liberacion;
+
+
+// ---- Estructura administrativa del Job ----
+typedef struct {
+    int jid;
+    t_estado_job estado;
+    t_contexto_ejecucion contexto;
+    uint64_t exec_start_ms;
+    int fd_core_asignado;
+    int quantum_restante;
+    char* path_pseudocodigo;   // nombre del archivo de instrucciones del Job
+    struct timeval timestamp_new;
+    struct timeval timestamp_ready;
+    struct timeval timestamp_exec;
+    uint64_t tiempo_total_ready_ms;
+} t_job;
+
+// ---- Colas por estado ----
+extern t_list* cola_new;
+extern t_list* cola_ready;
+extern t_list* cola_blocked;
+
+extern pthread_mutex_t mutex_cola_new;
+extern pthread_mutex_t mutex_cola_ready;
+extern pthread_mutex_t mutex_cola_blocked;
+
+extern int quantum;
+
+extern t_log* logger;
+
+t_job* crear_job(char* path_pseudocodigo);
+void bloquear_job(t_job* job, char* motivo_bloqueo);
+void desbloquear_job(t_job* job);
+void finalizar_job(t_job* job, char* motivo_fin);
+
+// Quantum
+void lanzar_timer_quantum(int jid, int fd_core, int quantum_ms);
+void detener_timer_quantum(int jid);
+void destruir_timers_quantum(void);
+
+#endif
