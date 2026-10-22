@@ -2,7 +2,8 @@
 #include <utils/logs.h>
 #include <utils/protocol.h>
 #include "memoria_instrucciones.h"
-#include "controlador.h" 
+#include "memoria_datos.h"
+#include "controlador.h"
 
 #include <commons/config.h>
 #include <stdio.h>
@@ -49,8 +50,18 @@ int main(int argc, char* argv[]) {
     char* path_instrucciones = config_get_string_value(config,"PATH_INSTRUCCIONES");
 
     int retardo_memoria = 0;   // ms que espera la Placa antes de responder
-    if (config_has_property(config, "RETARDO_MEMORIA")) 
-        retardo_memoria = config_get_int_value(config, "RETARDO_MEMORIA");
+    if (config_has_property(config, "RETARDO_MEMORIA")) {
+       retardo_memoria = config_get_int_value(config, "RETARDO_MEMORIA");
+    }
+ 
+    int tam_memoria        = config_get_int_value(config, "TAM_MEMORIA");
+    int tam_pagina         = config_get_int_value(config, "TAM_PAGINA");
+    char* algoritmo        = config_get_string_value(config, "ALGORITMO_REEMPLAZO");
+    char* path_offload     = config_get_string_value(config, "PATH_OFFLOAD");
+    int tam_offload        = config_get_int_value(config, "TAM_OFFLOAD");
+    int retardo_offload    = config_get_int_value(config, "RETARDO_OFFLOAD");
+
+    memoria_datos_init(logger, tam_memoria, tam_pagina);
 
     int socket_servidor = iniciar_servidor(puerto);
     log_info(logger, "## Servidor placa conectado exitosamente. ");
@@ -76,6 +87,7 @@ int main(int argc, char* argv[]) {
 
     close(socket_servidor);
     memoria_instrucciones_destroy();
+    memoria_datos_destroy();
     config_destroy(config);
     log_destroy(logger);
 
