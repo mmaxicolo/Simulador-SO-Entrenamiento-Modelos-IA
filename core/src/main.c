@@ -30,10 +30,8 @@ int main(int argc, char* argv[]) {
     uint32_t tamanio_pagina = 0;
     if (config_has_property(config, "TAM_PAGINA"))
         tamanio_pagina = config_get_int_value(config, "TAM_PAGINA");
-    if (tamanio_pagina == 0) {
-        log_error(logger, "## TAM_PAGINA no esta definida o es 0 - no se puede traducir direcciones");
-        exit(EXIT_FAILURE);
-    }
+    // El Core puede arrancar sin TAM_PAGINA: los escenarios del CP2 no usan
+    // instrucciones de entrenamiento. Solo es obligatorio al traducir direcciones.
 
 
     //conexion a planificador y placa
@@ -114,6 +112,18 @@ int main(int argc, char* argv[]) {
             if(requiere_traducir(decodificada->tipo)){                                                                  //requiere traduccion de dir. lógica a dir. física.
                 for(int i=1;i<=3;i++){
                     uint32_t dir_logica = *obtener_puntero_registro(contexto, decodificada->parametros[i]);
+                    if (tamanio_pagina == 0) {
+                        log_error(logger, "## JID: %u - TAM_PAGINA no esta definida o es 0 - "
+                                  "no se puede traducir la direccion logica %u",
+                                  contexto->JID, dir_logica);
+                        t_paquete* paquete_exit = crear_paquete(SYSCALL_EXIT);
+                        agregar_uint32_a_paquete(paquete_exit, contexto->JID);
+                        enviar_paquete(fd_planificador, paquete_exit);
+                        destruir_paquete(paquete_exit);
+                        job_en_ejecucion = false;
+                        free(contexto);
+                        break;
+                    }
 
                     uint32_t nro_pagina     = floor(dir_logica / tamanio_pagina);
                     uint32_t desplazamiento = dir_logica % tamanio_pagina;
