@@ -36,7 +36,12 @@ typedef struct {
     struct timeval timestamp_new;
     struct timeval timestamp_ready;
     struct timeval timestamp_exec;
-    uint64_t tiempo_total_ready_ms;
+    uint64_t tiempo_total_ready_ms;   // acumulado: se suma al salir de READY
+    uint32_t cantidad_syscalls;
+    uint32_t cantidad_page_faults;
+    uint32_t cantidad_transiciones_ready_exec;
+    uint32_t tamano_max_memoria;
+
 } t_job;
 
 // ---- Colas por estado ----

@@ -13,6 +13,7 @@
 #include <time.h>
 #include <stdbool.h>    
 #include <sys/time.h>   
+#include <sys/socket.h>
 
 
 
@@ -44,7 +45,10 @@ pthread_mutex_t mutex_cores_libres = PTHREAD_MUTEX_INITIALIZER;
 // ---- Planificador: quantum (RR) y fd de Placa ----
 int quantum = 0;
 int fd_placa = -1;
-pthread_mutex_t mutex_fd_placa = PTHREAD_MUTEX_INITIALIZER; 
+pthread_mutex_t mutex_fd_placa = PTHREAD_MUTEX_INITIALIZER;
+
+int estimacion_inicial = 0;
+double hrrn_alfa = 0.5;
 
 typedef struct {
     int jid;
@@ -61,6 +65,9 @@ void registrar_core_libre(int fd_core);
 void quitar_core_libre(int fd_core);
 void intentar_despachar(void);
 
+
+static t_job* buscar_job_por_core(int fd_core);
+const char* nombre_estado(t_estado_job estado);
 
 static void manejar_paquete_del_core(int socket_core, t_paquete* paquete);
 
@@ -108,6 +115,25 @@ void * atender_cliente(void* arg){
         }
 
         destruir_paquete(paquete);
+    }
+
+    t_job* job_huerfano = buscar_job_por_core(socket_cliente);
+    if (job_huerfano != NULL) {
+        log_warning(logger, "## Core %d se desconecto con el JID %d en ejecucion - "
+                            "el Job vuelve a READY", socket_cliente, job_huerfano->jid);
+        detener_timer_quantum(job_huerfano->jid);
+        job_huerfano->fd_core_asignado = -1;
+
+        t_estado_job estado_anterior = job_huerfano->estado;
+        job_huerfano->estado = JOB_READY;
+        gettimeofday(&job_huerfano->timestamp_ready, NULL);
+
+        pthread_mutex_lock(&mutex_cola_ready);
+        list_add(cola_ready, job_huerfano);
+        pthread_mutex_unlock(&mutex_cola_ready);
+
+        log_info(logger, "## (%d) Pasa del estado %s al estado %s",
+                 job_huerfano->jid, nombre_estado(estado_anterior), nombre_estado(job_huerfano->estado));
     }
 
     quitar_core_libre(socket_cliente);
@@ -173,8 +199,18 @@ t_job* planificar_corto_plazo(void) {
     t_job* job = list_remove(cola_ready, 0);
     pthread_mutex_unlock(&mutex_cola_ready);
 
+    // Acumula el tiempo que estuvo en READY (desde que entró hasta ahora).
+    if (job->timestamp_ready.tv_sec != 0) {
+        struct timeval ahora;
+        gettimeofday(&ahora, NULL);
+        job->tiempo_total_ready_ms +=
+            (ahora.tv_sec - job->timestamp_ready.tv_sec) * 1000 +
+            (ahora.tv_usec - job->timestamp_ready.tv_usec) / 1000;
+    }
+
     t_estado_job estado_anterior = job->estado;
     job->estado = JOB_EXEC;
+    job->cantidad_transiciones_ready_exec++;
     job->exec_start_ms = now_ms();
 
     if (quantum > 0) {
@@ -189,6 +225,46 @@ t_job* planificar_corto_plazo(void) {
 
     return job;
 }
+
+void bloquear_job(t_job* job, char* motivo_bloqueo) {
+    if (job == NULL) return;
+
+    pthread_mutex_lock(&mutex_cola_ready);
+    list_remove_element(cola_ready, job);
+    pthread_mutex_unlock(&mutex_cola_ready);
+
+    t_estado_job estado_anterior = job->estado;
+    job->estado = JOB_BLOCKED;
+    gettimeofday(&job->timestamp_ready, NULL);
+
+    pthread_mutex_lock(&mutex_cola_blocked);
+    list_add(cola_blocked, job);
+    pthread_mutex_unlock(&mutex_cola_blocked);
+
+    log_info(logger, "## (%d) Pasa del estado %s al estado %s - Motivo: %s",
+             job->jid, nombre_estado(estado_anterior), nombre_estado(job->estado),
+             motivo_bloqueo != NULL ? motivo_bloqueo : "(sin motivo)");
+}
+
+void desbloquear_job(t_job* job) {
+    if (job == NULL) return;
+
+    pthread_mutex_lock(&mutex_cola_blocked);
+    list_remove_element(cola_blocked, job);
+    pthread_mutex_unlock(&mutex_cola_blocked);
+
+    t_estado_job estado_anterior = job->estado;
+    job->estado = JOB_READY;
+    gettimeofday(&job->timestamp_ready, NULL);
+
+    pthread_mutex_lock(&mutex_cola_ready);
+    list_add(cola_ready, job);
+    pthread_mutex_unlock(&mutex_cola_ready);
+
+    log_info(logger, "## (%d) Pasa del estado %s al estado %s",
+             job->jid, nombre_estado(estado_anterior), nombre_estado(job->estado));
+}
+
 void registrar_core_libre(int fd_core) {
     int* fd = malloc(sizeof(int));
     *fd = fd_core;
@@ -227,6 +303,20 @@ static t_job* buscar_job_por_jid(int jid) {
     for (int i = 0; i < list_size(todos_los_jobs); i++) {
         t_job* job = list_get(todos_los_jobs, i);
         if (job->jid == jid) {
+            encontrado = job;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&mutex_todos_los_jobs);
+    return encontrado;
+}
+
+static t_job* buscar_job_por_core(int fd_core) {
+    pthread_mutex_lock(&mutex_todos_los_jobs);
+    t_job* encontrado = NULL;
+    for (int i = 0; i < list_size(todos_los_jobs); i++) {
+        t_job* job = list_get(todos_los_jobs, i);
+        if (job->fd_core_asignado == fd_core && job->estado == JOB_EXEC) {
             encontrado = job;
             break;
         }
@@ -351,6 +441,17 @@ void intentar_despachar(void) {
         int* fd_core = list_remove(cores_libres, 0);
         pthread_mutex_unlock(&mutex_cores_libres);
 
+        // El Core pudo caerse entre que se lo saco de la lista y ahora:
+        // en ese caso NO le asignamos ningun Job, porque se quedaria en EXEC para siempre.
+        int erro = 0;
+        socklen_t len = sizeof(erro);
+        if (getsockopt(*fd_core, SOL_SOCKET, SO_ERROR, &erro, &len) < 0 || erro != 0) {
+            log_warning(logger, "## El Core %d esta caido - se descarta sin Job asignado", *fd_core);
+            close(*fd_core);
+            free(fd_core);
+            continue;
+        }
+
         t_job* job = planificar_corto_plazo();
         if (job == NULL) {
             pthread_mutex_lock(&mutex_cores_libres);
@@ -360,6 +461,7 @@ void intentar_despachar(void) {
         }
 
         job->fd_core_asignado = *fd_core;
+        job->cantidad_transiciones_ready_exec++;
         if (quantum > 0) {
             lanzar_timer_quantum(job->jid, *fd_core, quantum);
         }
@@ -379,6 +481,11 @@ t_job* crear_job(char* path_pseudocodigo) {
     job->fd_core_asignado = -1;
     job->path_pseudocodigo = strdup(path_pseudocodigo);
     memset(&job->contexto, 0, sizeof(t_contexto_ejecucion));
+    job->tiempo_total_ready_ms = 0;
+    job->cantidad_syscalls = 0;
+    job->cantidad_page_faults = 0;
+    job->cantidad_transiciones_ready_exec = 0;
+    job->tamano_max_memoria = 0;
     gettimeofday(&job->timestamp_new, NULL);
     
 
@@ -423,10 +530,13 @@ if (job->timestamp_ready.tv_sec != 0) {
              + (job->timestamp_ready.tv_usec - job->timestamp_new.tv_usec) / 1000;
 }
 
-log_info(logger, "## (%d) finalizó su ejecución con motivo de %s. Estadísticas: "
-                  "t_total_ejec=%lu ms - t_espera_READY=%lu ms - t_en_NEW=%lu ms",
-    job->jid, motivo_fin, t_total_ms, job->tiempo_total_ready_ms, t_new_ms);
-   
+    log_info(logger, "## (%d) finalizó su ejecución con motivo de %s. Estadísticas: "
+                  "t_total_ejec=%lu ms - t_espera_READY=%lu ms - t_en_NEW=%lu ms - "
+                  "tam_max_memoria=%u bytes - syscalls=%u - page_faults=%u - "
+                  "transiciones_READY_EXEC=%u",
+    job->jid, motivo_fin, t_total_ms, job->tiempo_total_ready_ms, t_new_ms,
+    job->tamano_max_memoria, job->cantidad_syscalls, job->cantidad_page_faults,
+    job->cantidad_transiciones_ready_exec);
 
     pthread_mutex_lock(&mutex_admision);
     jobs_admitidos--;
@@ -463,7 +573,11 @@ static void manejar_paquete_del_core(int socket_core, t_paquete* paquete) {
         detener_timer_quantum((int) jid);
 
 
-        log_info(logger, "## (%d) - Desalojado por fin de quantum", job->jid);
+        if (quantum > 0) {
+            log_info(logger, "## (%d) - Desalojado por fin de quantum", job->jid);
+        } else {
+            log_info(logger, "## (%d) - Devuelto al Planificador", job->jid);
+        }
         log_info(logger, "## (%d) Pasa del estado EXEC al estado READY", job->jid);
 
         job->estado = JOB_READY;
@@ -480,6 +594,9 @@ static void manejar_paquete_del_core(int socket_core, t_paquete* paquete) {
         char* path = buffer_leer_string(paquete->buffer);
         uint32_t jid_solicitante = buffer_leer_uint32(paquete->buffer); 
         log_info(logger, "## (%d) - Solicitó syscall: INIT_JOB", jid_solicitante);
+        t_job* job_solicitante = buscar_job_por_jid((int) jid_solicitante);
+        if (job_solicitante != NULL)
+            job_solicitante->cantidad_syscalls++;
         t_job* nuevo = crear_job(path);
         free(path);
 
@@ -503,6 +620,7 @@ static void manejar_paquete_del_core(int socket_core, t_paquete* paquete) {
 
         if (job != NULL) {
             log_info(logger, "## (%d) - Solicitó syscall: EXIT", job->jid);
+            job->cantidad_syscalls++;
             detener_timer_quantum(job->jid);
             finalizar_job(job, "EXIT");
             registrar_core_libre(socket_core);
@@ -605,6 +723,11 @@ int main(int argc, char* argv[]) {
 
     grado_multiprogramacion = config_get_int_value(config, "GRADO_MULTIPROGRAMACION");
     
+        if (config_has_property(config, "ESTIMACION_INICIAL"))
+        estimacion_inicial = config_get_int_value(config, "ESTIMACION_INICIAL");
+    if (config_has_property(config, "HRRN_ALFA"))
+        hrrn_alfa = config_get_double_value(config, "HRRN_ALFA");
+
     logger = iniciar_logger("planificador.log", "PLANIFICADOR", config);
 
     // ---- Prueba propia temporal: Fase 1 completa sin Core real ----
@@ -662,6 +785,12 @@ int main(int argc, char* argv[]) {
             log_info(logger, "## Algoritmo FIFO: timer de quantum deshabilitado");
         } else if (algoritmo != NULL && strcmp(algoritmo, "RR") == 0) {
             log_info(logger, "## Algoritmo RR: quantum=%d ms", quantum);
+        } else if (algoritmo != NULL && strcmp(algoritmo, "HRRN") == 0) {
+            log_info(logger, "## Algoritmo HRRN: estimacion_inicial=%d ms - alfa=%.2f",
+                     estimacion_inicial, hrrn_alfa);
+        } else {
+            log_error(logger, "## ALGORITMO_PLANIFICACION desconocido: %s",
+                      algoritmo != NULL ? algoritmo : "(null)");
         }
     }
 

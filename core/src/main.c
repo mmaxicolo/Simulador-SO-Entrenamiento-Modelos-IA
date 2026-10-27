@@ -27,9 +27,13 @@ int main(int argc, char* argv[]) {
     char* puerto_planificador = config_get_string_value(config, "PUERTO_PLANIFICADOR");
     char* ip_placa = config_get_string_value(config, "IP_PLACA");
     char* puerto_placa = config_get_string_value(config, "PUERTO_PLACA");
-    uint32_t tamanio_pagina = 0;   // se usa recién en el Check 3
+    uint32_t tamanio_pagina = 0;
     if (config_has_property(config, "TAM_PAGINA"))
         tamanio_pagina = config_get_int_value(config, "TAM_PAGINA");
+    if (tamanio_pagina == 0) {
+        log_error(logger, "## TAM_PAGINA no esta definida o es 0 - no se puede traducir direcciones");
+        exit(EXIT_FAILURE);
+    }
 
 
     //conexion a planificador y placa

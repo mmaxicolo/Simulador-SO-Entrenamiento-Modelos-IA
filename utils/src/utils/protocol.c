@@ -9,6 +9,8 @@ char* nombre_modulo(op_code codigo) {
     switch (codigo) {
         case HANDSHAKE_PLANIFICADOR: return "PLANIFICADOR";
         case HANDSHAKE_CORE: return "CORE";
+        case HANDSHAKE_PLACA: return "PLACA";
+        case HANDSHAKE_STORAGE: return "STORAGE";
         case HANDSHAKE_OK: return "OK";
         case HANDSHAKE_ERROR: return "ERROR";
         default: return "DESCONOCIDO";
