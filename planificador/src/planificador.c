@@ -363,8 +363,13 @@ static void* rutina_timer_quantum(void* arg) {
     // Construyo un paquete "vacío" (buffer size 0) y mando el op_code solo.
     // Esto es exactamente lo que enviar_paquete/protocol.c soporta en la línea 71-90.
     t_paquete* p = crear_paquete(INTERRRUPCION_QUANTUM);
-    enviar_paquete(fd, p);
+    bool ok = enviar_paquete(fd, p);
     destruir_paquete(p);
+
+    if (!ok) {
+        log_warning(logger, "## No se pudo enviar la interrupcion de quantum al JID %d", t->jid);
+        return NULL;
+    }
 
     log_info(logger, "## (%d) Interrupción enviada al Core %d (fin de quantum)", t->jid, fd);
     return NULL;
