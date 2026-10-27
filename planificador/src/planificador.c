@@ -461,7 +461,6 @@ void intentar_despachar(void) {
         }
 
         job->fd_core_asignado = *fd_core;
-        job->cantidad_transiciones_ready_exec++;
         if (quantum > 0) {
             lanzar_timer_quantum(job->jid, *fd_core, quantum);
         }
