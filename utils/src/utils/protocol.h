@@ -2,6 +2,7 @@
 #define UTILS_PROTOCOLO_H_
 
 #include <stdint.h>
+#include <stdbool.h>
 
 typedef enum {
     HANDSHAKE_PLANIFICADOR = 1,
