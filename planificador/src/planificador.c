@@ -423,12 +423,13 @@ static void enviar_a_placa_finalizar_job(int jid) {
     }
 }
 
-void despachar_job(t_job* job, int fd_core) {
+bool despachar_job(t_job* job, int fd_core) {
     t_paquete* paquete = crear_paquete(DESPACHO_JOB);
     agregar_uint32_a_paquete(paquete, (uint32_t) job->jid);
     agregar_a_paquete(paquete, &job->contexto, sizeof(t_contexto_ejecucion));
-    enviar_paquete(fd_core, paquete);
+    bool ok = enviar_paquete(fd_core, paquete);
     destruir_paquete(paquete);
+    return ok;
 }
 
 void intentar_despachar(void) {
@@ -447,8 +448,7 @@ void intentar_despachar(void) {
         socklen_t len = sizeof(erro);
         if (getsockopt(*fd_core, SOL_SOCKET, SO_ERROR, &erro, &len) < 0 || erro != 0) {
             log_warning(logger, "## El Core %d esta caido - se descarta sin Job asignado", *fd_core);
-            close(*fd_core);
-            free(fd_core);
+            free(fd_core);            
             continue;
         }
 
@@ -464,7 +464,19 @@ void intentar_despachar(void) {
         if (quantum > 0) {
             lanzar_timer_quantum(job->jid, *fd_core, quantum);
         }
-        despachar_job(job, *fd_core);
+                if (!despachar_job(job, *fd_core)) {
+            log_warning(logger, "## No se pudo despachar el JID %d al Core %d - vuelve a READY",
+                        job->jid, *fd_core);
+            detener_timer_quantum(job->jid);
+            job->fd_core_asignado = -1;
+            job->estado = JOB_READY;
+            gettimeofday(&job->timestamp_ready, NULL);
+            pthread_mutex_lock(&mutex_cola_ready);
+            list_add(cola_ready, job);
+            pthread_mutex_unlock(&mutex_cola_ready);
+            free(fd_core);
+            continue;
+        }
         free(fd_core);
     }
 }
