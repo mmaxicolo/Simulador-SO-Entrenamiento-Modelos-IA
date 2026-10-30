@@ -4,7 +4,7 @@
 #include "memoria_instrucciones.h"
 #include "memoria_datos.h"
 #include "controlador.h"
-
+#include "offload.h"
 #include <commons/config.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,7 +61,8 @@ int main(int argc, char* argv[]) {
     int tam_offload        = config_get_int_value(config, "TAM_OFFLOAD");
     int retardo_offload    = config_get_int_value(config, "RETARDO_OFFLOAD");
 
-    memoria_datos_init(logger, tam_memoria, tam_pagina);
+    offload_init(logger, path_offload, tam_offload, tam_pagina, retardo_offload);
+    memoria_datos_init(logger, tam_memoria, tam_pagina,algoritmo);
 
     int socket_servidor = iniciar_servidor(puerto);
     log_info(logger, "## Servidor placa conectado exitosamente. ");
@@ -88,6 +89,7 @@ int main(int argc, char* argv[]) {
     close(socket_servidor);
     memoria_instrucciones_destroy();
     memoria_datos_destroy();
+    offload_destroy();
     config_destroy(config);
     log_destroy(logger);
 
