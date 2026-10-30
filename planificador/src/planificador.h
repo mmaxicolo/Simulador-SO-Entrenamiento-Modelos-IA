@@ -6,6 +6,8 @@
 #include <utils/contexto_ejecucion.h>
 #include <commons/log.h>
 #include <sys/time.h> 
+#include <stdbool.h>
+#include <utils/protocol.h>
 
 // ---- Estados del Job (modelo de 5 estados) ----
 typedef enum {
@@ -45,6 +47,19 @@ typedef struct {
 
 } t_job;
 
+// ---- Par [DireccionFisica; Tamaño] que manda el Core, uno por página ----
+typedef struct {
+    uint32_t direccion_fisica;
+    uint32_t tamanio;
+} t_direccion_fisica;
+
+
+// Memoria del Job (a través de la Placa)
+t_list* leer_direcciones_fisicas(t_buffer* buffer);
+bool escribir_memoria_job(int jid, t_list* direcciones, void* datos);
+bool leer_memoria_job(int jid, t_list* direcciones, void* destino);
+void deslockear_paginas_job(int jid);
+
 // ---- Colas por estado ----
 extern t_list* cola_new;
 extern t_list* cola_ready;
@@ -62,6 +77,7 @@ t_job* crear_job(char* path_pseudocodigo);
 void bloquear_job(t_job* job, char* motivo_bloqueo);
 void desbloquear_job(t_job* job);
 void finalizar_job(t_job* job, char* motivo_fin);
+void intentar_despachar(void);
 
 // Quantum
 void lanzar_timer_quantum(int jid, int fd_core, int quantum_ms);
