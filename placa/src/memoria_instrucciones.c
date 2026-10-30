@@ -80,7 +80,7 @@ static char* obtener_instruccion_job(char* clave, uint32_t pc){
 
     if ( job != NULL && pc < job->cantidad){
        linea = strdup(job->instrucciones[pc]);
-       log_info(logger_placa, "## JID: %s - Obtener instrucción: %u - Instrucción: %s", clave, pc, linea);
+    log_info(logger_placa, "## JID: %u - Obtener instrucción: %u - Instrucción: %s", job->jid, pc, linea);
     }
     pthread_mutex_unlock(&mutex_instrucciones_jobs);
     return linea;
@@ -120,7 +120,8 @@ bool crear_job(uint32_t jid, char* nombrearchivo, char* path_base){
     // Si el path ya es absoluto, usarlo tal cual (vino de argv[2] del Planificador).
     // Si es relativo, concatenar con path_base (vino de un INIT_JOB del script).
     bool es_absoluto = (nombrearchivo != NULL && nombrearchivo[0] != '\0'
-        && (nombrearchivo[0] == '/' || nombrearchivo[1] == ':'));
+        && (nombrearchivo[0] == '/'
+            || (strlen(nombrearchivo) > 1 && nombrearchivo[1] == ':')));
 
     char* path = es_absoluto
         ? strdup(nombrearchivo)

@@ -9,6 +9,8 @@ char* nombre_modulo(op_code codigo) {
     switch (codigo) {
         case HANDSHAKE_PLANIFICADOR: return "PLANIFICADOR";
         case HANDSHAKE_CORE: return "CORE";
+        case HANDSHAKE_PLACA: return "PLACA";
+        case HANDSHAKE_STORAGE: return "STORAGE";
         case HANDSHAKE_OK: return "OK";
         case HANDSHAKE_ERROR: return "ERROR";
         default: return "DESCONOCIDO";
@@ -67,7 +69,7 @@ void agregar_string_a_paquete(t_paquete* paquete, char* string) {
     agregar_a_paquete(paquete, string, strlen(string) + 1);
 }
 
-void enviar_paquete(int socket, t_paquete* paquete) {
+bool enviar_paquete(int socket, t_paquete* paquete) {
     uint32_t tamanio_contenido= paquete->buffer ? paquete->buffer->tamanio : 0;
     uint32_t total = sizeof(uint8_t) + sizeof(uint32_t) + tamanio_contenido;
     void* datos = malloc(total);
@@ -83,10 +85,14 @@ void enviar_paquete(int socket, t_paquete* paquete) {
     uint32_t enviados = 0;
     while (enviados < total) {
         int n = send(socket, datos + enviados, total - enviados, 0);
-        if (n <= 0) break;
+        if (n <= 0){
+            free(datos);
+            return false;
+        }
         enviados += n;
     }
     free(datos);
+    return true;
 }
 
 t_paquete* recibir_paquete(int socket) {

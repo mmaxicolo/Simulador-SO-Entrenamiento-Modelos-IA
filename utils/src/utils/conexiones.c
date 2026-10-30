@@ -9,12 +9,12 @@
 #include<string.h>
 #include<assert.h>
 
-typedef enum {
+/*typedef enum {
     PLANIFICADOR = 0,
     CORE = 1,
     PLACA = 2,
     STORAGE = 3
-} t_modulo;
+} t_modulo;*/
 
 int iniciar_servidor(char * puerto)
 {

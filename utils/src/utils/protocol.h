@@ -2,12 +2,15 @@
 #define UTILS_PROTOCOLO_H_
 
 #include <stdint.h>
+#include <stdbool.h>
 
 typedef enum {
     HANDSHAKE_PLANIFICADOR = 1,
     HANDSHAKE_CORE,
     HANDSHAKE_OK,
     HANDSHAKE_ERROR,
+    HANDSHAKE_PLACA = 5,
+    HANDSHAKE_STORAGE = 6,
     MENSAJE = 10,
     PLACA_CREAR_JOB = 20,
     PLACA_OBTENER_INSTRUCCION,
@@ -50,7 +53,7 @@ void agregar_a_paquete(t_paquete* paquete, void* valor, uint32_t tamanio);
 void agregar_uint32_a_paquete(t_paquete* paquete, uint32_t valor);
 void agregar_string_a_paquete(t_paquete* paquete, char* valor);
 void destruir_paquete(t_paquete* paquete);
-void enviar_paquete(int socket, t_paquete* paquete);
+bool enviar_paquete(int socket, t_paquete* paquete);
 t_paquete* recibir_paquete(int socket_cliente);
 
 // LECTURA PAQUETES
