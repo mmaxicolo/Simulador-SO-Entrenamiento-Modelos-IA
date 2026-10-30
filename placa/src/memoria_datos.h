@@ -48,7 +48,7 @@ void memoria_datos_leer(uint32_t jid, uint32_t dir_fisica, uint32_t tamanio, voi
 
 void memoria_datos_escribir(uint32_t jid, uint32_t dir_fisica, uint32_t tamanio, const void* origen);
 
-int memoria_datos_obtener_marco(int direccion_logica);
+int memoria_datos_obtener_marco(int nro_pagina, uint32_t jid);
 
 void memoria_datos_deslockear_paginas(uint32_t jid);
 
