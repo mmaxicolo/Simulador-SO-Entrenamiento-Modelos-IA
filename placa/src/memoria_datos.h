@@ -21,6 +21,7 @@ typedef struct {
     int marco;              // si presente == true, en que marco fisico esta (sino, -1)
     int tamanio_alloc;      // en la 1ra pagina de un ALLOC guarda el tamaño en bytes pedido (para el log de FREE)
     int cant_paginas_alloc; // en la 1ra pagina de un ALLOC guarda cuantas paginas abarca ese ALLOC
+    int slot_offload; // indica el slot del disco de esta pagina luego del ALLOC
 } t_pagina;
 
 // Tabla de paginas de un Job: array indexado por nro de pagina.
@@ -45,10 +46,10 @@ void memoria_datos_finalizar_job(uint32_t jid);
 
 void memoria_datos_leer(uint32_t jid, uint32_t dir_fisica, uint32_t tamanio, void* destino);
 
-void memoria_datos_escribir(uint32_t jid, uint32_t dir_fisica, uint32_t tamanio, const void* origen)
+void memoria_datos_escribir(uint32_t jid, uint32_t dir_fisica, uint32_t tamanio, const void* origen);
 
-int memoria_datos_obtener_marco(int direccion_logica)
+int memoria_datos_obtener_marco(int direccion_logica);
 
-void memoria_datos_deslockear_paginas()
+void memoria_datos_deslockear_paginas(uint32_t jid);
 
 #endif

@@ -241,5 +241,57 @@ void memoria_datos_finalizar_job(uint32_t jid){
     pthread_mutex_unlock(&mutex_memoria);
 }
 
+int memoria_datos_obtener_marco(int nro_pagina, uint32_t jid){
+    pthread_mutex_lock(&mutex_memoria);
+    
+    t_pagina* pagina = &tabla->paginas[nro_pagina];
+    t_tabla_job* tabla = obtener_tabla_job(jid);
+
+    int marco;
+
+    if (pagina->presente){
+        marco = pagina->marco;
+        marcos[marco].lockeado = true;
+    }else{
+        marco = -1
+    }
+
+    pthread_mutex_unlock(&mutex_memoria);
+    return marco;
+}
+
+void memoria_datos_deslockear_paginas(uint32_t jid){
+    pthread_mutex_lock(&mutex_memoria);
+
+    for (int i = 0; i < cantidad_marcos ;i++ ){
+          if (marcos[i].lockeado == true && marcos[i].jid == jid){
+            marcos[i].lockeado = false;
+          }
+    }
+    
+    pthread_mutex_unlock(&mutex_memoria);
+}
+
+
+void memoria_datos_leer(uint32_t jid, uint32_t dir_fisica, uint32_t tamanio,  void* destino){
+    pthread_mutex_lock(&mutex_memoria);
+    memcpy(destino, puntero_en_memoria_fisica(dir_fisica), tamanio);
+    pthread_mutex_unlock(&mutex_memoria);
+
+    log_info(logger_placa, "## JID: %u - Lectura - Dir. Física: %u - Tamaño: %u",
+             jid, dir_fisica, tamanio);
+}
+
+
+void memoria_datos_escribir(uint32_t jid, uint32_t dir_fisica, uint32_t tamanio, void* origen){
+    pthread_mutex_lock(&mutex_memoria);
+    memcpy(puntero_en_memoria_fisica(dir_fisica), origen, tamanio);
+    log_info(logger_placa, "## JID: %u - Escritura - Dir. Física: %u - Tamaño: %u",jid, dir_fisica, tamanio);
+    pthread_mutex_unlock(&mutex_memoria);
+}
+
+
+
+
 
 
