@@ -1,5 +1,6 @@
 #include "controlador.h"
 #include "memoria_instrucciones.h"
+#include "memoria_datos.h"
 
 #include <utils/protocol.h>
 
@@ -50,6 +51,7 @@ static void atender_finalizar_job(t_buffer* buffer, t_procesar_conexion_args* ar
     buffer_deserializar_finalizar_job(buffer, &jid);
 
     finalizar_job(jid);
+    memoria_datos_finalizar_job(jid);
     responder_codigo(arg->fd_cliente, PLACA_OK);
 }
 
