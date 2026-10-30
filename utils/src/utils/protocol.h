@@ -28,6 +28,26 @@ typedef enum {
     LEER_MEMORIA,
     SOLICITA_MARCO,
     ESCRIBIR_MEMORIA,
+
+     // ---- Check 3: Core -> Planificador ----
+    SYSCALL_ALLOC = 50,
+    SYSCALL_FREE,
+    SYSCALL_LOAD_BATCH,
+    SYSCALL_LABEL,
+    SYSCALL_REPORT,
+    SYSCALL_SAVE_CHECKPOINT,
+    SYSCALL_LOAD_CHECKPOINT,
+    SYSCALL_DELETE_CHECKPOINT,
+    PAGE_FAULT,
+
+    // ---- Check 3: Planificador -> Placa ----
+    PLACA_ALLOC = 70,
+    PLACA_FREE,
+    PLACA_CARGAR_PAGINA,
+    PLACA_LEER_BYTES,
+    PLACA_ESCRIBIR_BYTES,
+    PLACA_DESLOCKEAR,
+    
 } op_code;
 
 typedef struct {

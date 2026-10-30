@@ -242,9 +242,10 @@ void bloquear_job(t_job* job, char* motivo_bloqueo) {
     list_add(cola_blocked, job);
     pthread_mutex_unlock(&mutex_cola_blocked);
 
-    log_info(logger, "## (%d) Pasa del estado %s al estado %s - Motivo: %s",
-             job->jid, nombre_estado(estado_anterior), nombre_estado(job->estado),
-             motivo_bloqueo != NULL ? motivo_bloqueo : "(sin motivo)");
+    log_info(logger, "## (%d) Pasa del estado %s al estado %s",
+             job->jid, nombre_estado(estado_anterior), nombre_estado(job->estado));
+    log_debug(logger, "## (%d) Motivo de bloqueo: %s",
+              job->jid, motivo_bloqueo != NULL ? motivo_bloqueo : "(sin motivo)");
 }
 
 void desbloquear_job(t_job* job) {
@@ -387,57 +388,135 @@ static void* rutina_timer_quantum(void* arg) {
     return NULL;
 }
 
-static void enviar_a_placa_crear_job(t_job* job) {
+static t_paquete* pedir_a_placa(t_paquete* pedido) {
     pthread_mutex_lock(&mutex_fd_placa);
-    int fd = fd_placa;
+    if (fd_placa < 0) {
+        pthread_mutex_unlock(&mutex_fd_placa);
+        return NULL;
+    }
+    enviar_paquete(fd_placa, pedido);
+    t_paquete* respuesta = recibir_paquete(fd_placa);
     pthread_mutex_unlock(&mutex_fd_placa);
+    return respuesta;
+}
 
-    log_info(logger, "## [DEBUG] enviar_a_placa_crear_job JID=%d fd=%d path=%s",
-             job->jid, fd, job->path_pseudocodigo);
+// Lee del paquete del Core la lista de pares [DF; Tamaño].
+t_list* leer_direcciones_fisicas(t_buffer* buffer) {
+    t_list* direcciones = list_create();
+    uint32_t cantidad = buffer_leer_uint32(buffer);
+    for (uint32_t i = 0; i < cantidad; i++) {
+        t_direccion_fisica* d = malloc(sizeof(t_direccion_fisica));
+        d->direccion_fisica = buffer_leer_uint32(buffer);
+        d->tamanio = buffer_leer_uint32(buffer);
+        list_add(direcciones, d);
+    }
+    return direcciones;
+}
 
-    if (fd < 0) {
-        log_warning(logger, "## No hay conexión con Placa, no se carga el script del JID %d", job->jid);
+// Escribe 'datos' en la memoria del Job, repartido en los pares [DF; Tamaño].
+// Devuelve false si la Placa no respondió o rechazó alguna escritura.
+bool escribir_memoria_job(int jid, t_list* direcciones, void* datos) {
+    uint32_t offset = 0;
+    for (int i = 0; i < list_size(direcciones); i++) {
+        t_direccion_fisica* d = list_get(direcciones, i);
+
+        t_paquete* p = crear_paquete(PLACA_ESCRIBIR_BYTES);
+        agregar_uint32_a_paquete(p, (uint32_t) jid);
+        agregar_uint32_a_paquete(p, d->direccion_fisica);
+        agregar_uint32_a_paquete(p, d->tamanio);
+        agregar_a_paquete(p, (char*) datos + offset, d->tamanio);
+        t_paquete* resp = pedir_a_placa(p);
+        destruir_paquete(p);
+
+        if (resp == NULL || resp->codigo_operacion != PLACA_OK) {
+            log_error(logger, "## (%d) - Placa no pudo escribir en DF %u", jid, d->direccion_fisica);
+            destruir_paquete(resp);
+            return false;
+        }
+        destruir_paquete(resp);
+
+        log_info(logger, "## (%d) - Escritura - Dirección Física: %u - Tamaño: %u",
+                 jid, d->direccion_fisica, d->tamanio);
+        offset += d->tamanio;
+    }
+    return true;
+}
+// Lee de la memoria del Job los pares [DF; Tamaño] y los deja seguidos en 'destino'.
+// 'destino' tiene que tener lugar para la suma de todos los tamaños.
+bool leer_memoria_job(int jid, t_list* direcciones, void* destino) {
+    uint32_t offset = 0;
+    for (int i = 0; i < list_size(direcciones); i++) {
+        t_direccion_fisica* d = list_get(direcciones, i);
+
+        t_paquete* p = crear_paquete(PLACA_LEER_BYTES);
+        agregar_uint32_a_paquete(p, (uint32_t) jid);
+        agregar_uint32_a_paquete(p, d->direccion_fisica);
+        agregar_uint32_a_paquete(p, d->tamanio);
+        t_paquete* resp = pedir_a_placa(p);
+        destruir_paquete(p);
+
+        if (resp == NULL || resp->codigo_operacion != PLACA_OK
+            || resp->buffer->tamanio < d->tamanio) {
+            log_error(logger, "## (%d) - Placa no pudo leer en DF %u", jid, d->direccion_fisica);
+            destruir_paquete(resp);
+            return false;
+        }
+        buffer_leer_bytes(resp->buffer, (char*) destino + offset, d->tamanio);
+        destruir_paquete(resp);
+
+        log_info(logger, "## (%d) - Le %u - Tamaño: %u",
+                 jid, d->direccion_fisica, d->tamanio);
+        offset += d->tamanio;
+    }
+    return true;
+}
+
+// Pide a la Placa que deslockee los marcos del Job .
+void deslockear_paginas_job(int jid) {
+    t_paquete* p = crear_paquete(PLACA_DESLOCKEAR);
+    agregar_uint32_a_paquete(p, (uint32_t) jid);
+    t_paquete* resp = pedir_a_placa(p);
+    destruir_paquete(p);
+
+    if (resp == NULL) {
+        log_error(logger, "## (%d) - Placa no respondió al deslockeo", jid);
         return;
     }
+    destruir_paquete(resp);
 
+    log_info(logger, "## (%d) - Deslockeo de páginas", jid);
+}
+
+static void enviar_a_placa_crear_job(t_job* job) {
     t_paquete* p = crear_paquete(PLACA_CREAR_JOB);
     agregar_uint32_a_paquete(p, (uint32_t) job->jid);
     agregar_string_a_paquete(p, job->path_pseudocodigo);
-    enviar_paquete(fd, p);
+    t_paquete* resp = pedir_a_placa(p);
     destruir_paquete(p);
 
-    t_paquete* resp = recibir_paquete(fd);
     if (resp == NULL) {
         log_error(logger, "## Placa no respondió al crear JID %d", job->jid);
         return;
     }
     if (resp->codigo_operacion != PLACA_OK) {
         log_error(logger, "## Placa rechazó la creación del JID %d (no se cargó el script)", job->jid);
-        destruir_paquete(resp);
-        return;
     }
     destruir_paquete(resp);
 }
 
+
+
 static void enviar_a_placa_finalizar_job(int jid) {
-    pthread_mutex_lock(&mutex_fd_placa);
-    int fd = fd_placa;
-    pthread_mutex_unlock(&mutex_fd_placa);
-
-    if (fd < 0) {
-        log_warning(logger, "## No hay conexión con Placa para finalizar JID %d", jid);
-        return;
-    }
-
     t_paquete* p = crear_paquete(PLACA_FINALIZAR_JOB);
     agregar_uint32_a_paquete(p, (uint32_t) jid);
-    enviar_paquete(fd, p);
+    t_paquete* resp = pedir_a_placa(p);
     destruir_paquete(p);
 
-    t_paquete* resp = recibir_paquete(fd);
-    if (resp != NULL) {
-        destruir_paquete(resp);
+    if (resp == NULL) {
+        log_warning(logger, "## Placa no respondió al finalizar JID %d", jid);
+        return;
     }
+    destruir_paquete(resp);
 }
 
 bool despachar_job(t_job* job, int fd_core) {
