@@ -1,0 +1,55 @@
+#include "offload.h"
+
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static FILE* archivo_offload = NULL;          // el archivo de Offload abierto
+static bool* slots = NULL;            // slots[i] = true si el slot i esta ocupado
+static int cant_slots = 0;
+static int tamanio_pagina = 0;        // tamaño de cada slot (= TAM_PAGINA)
+static int retardo = 0;               // ms a esperar en cada I/O
+static pthread_mutex_t mutex_offload = PTHREAD_MUTEX_INITIALIZER;
+static t_log* logger_off = NULL;
+
+void offload_init(t_log* logger, char * path, int tam_offload, int tam_pagina, int retardo_offload){
+    logger_off = logger;
+    tamanio_pagina = tam_pagina;
+    retardo = retardo_offload;
+    cant_slots = tam_offload / tam_pagina;
+
+    // crear archivo
+    archivo_offload = fopen(path, "wb+");
+    ftruncate(fileno(archivo_offload), tam_offload);
+    slots = calloc(cant_slots, sizeof(bool));
+
+    log_info(logger_off, "Offload inicializado: %d bytes, %d slots de %d bytes", tam_offload, cant_slots, tam_pagina);
+}    
+
+void offload_destroy(void){
+    if (archivo_offload != NULL) fclose(archivo_offload);
+    free(slots);
+    archivo_offload = NULL;
+    slots = NULL;
+}
+
+void offload_escribir_pagina(int slot, void* buffer){
+   pthread_mutex_lock(&mutex_offload);
+   usleep(retardo_offload * 1000);
+   fseek(archivo_offload, slot * tamanio_pagina, SEEK_SET);
+   fwrite(buffer, 1, tamanio_pagina, archivo_offload)
+   fflush(archivo_offload);
+   pthread_mutex_unlock(&mutex_offload);
+}
+
+void offload_leer_pagina(int slot, void* buffer){
+    pthread_mutex_lock(&mutex_offload);
+
+    usleep(retardo_offload * 1000);
+    fseek(archivo_offload,slot, SEEK_SET);
+    fread(buffer, 1, tamanio_pagina, archivo_offload);
+
+    pthread_mutex_unlock(&mutex_offload);
+}
