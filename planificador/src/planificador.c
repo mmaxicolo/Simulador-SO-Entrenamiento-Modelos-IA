@@ -178,6 +178,7 @@ void planificar_largo_plazo(void) {
         t_estado_job estado_anterior = job->estado;
         job->estado = JOB_READY;
         gettimeofday(&job->timestamp_ready, NULL);
+        job->timestamp_admision = job->timestamp_ready;
 
         pthread_mutex_lock(&mutex_cola_ready);
         list_add(cola_ready, job);
@@ -334,6 +335,14 @@ static t_timer_quantum* buscar_timer_locked(int jid_buscado) {
     return NULL;
 }
 
+static void liberar_timer(t_timer_quantum* t) {
+    pthread_mutex_lock(&mutex_timers_quantum);
+    if (timers_quantum != NULL) list_remove_element(timers_quantum, t);
+    pthread_mutex_unlock(&mutex_timers_quantum);
+    pthread_mutex_destroy(&t->m);
+    free(t);
+}
+
 static void* rutina_timer_quantum(void* arg) {
     t_timer_quantum* t = (t_timer_quantum*) arg;
 
@@ -347,7 +356,7 @@ static void* rutina_timer_quantum(void* arg) {
         pthread_mutex_lock(&t->m);
         bool sigue = t->activo;
         pthread_mutex_unlock(&t->m);
-        if (!sigue) return NULL;
+        if (!sigue) { liberar_timer(t); return NULL; }
 
         int chunk = (restante > 50) ? 50 : restante;
         usleep((useconds_t)chunk * 1000);
@@ -358,7 +367,7 @@ static void* rutina_timer_quantum(void* arg) {
     pthread_mutex_lock(&t->m);
     bool sigue_activo = t->activo;
     pthread_mutex_unlock(&t->m);
-    if (!sigue_activo) return NULL;
+    if (!sigue_activo){ liberar_timer(t); return NULL; }
 
     // Construyo un paquete "vacío" (buffer size 0) y mando el op_code solo.
     // Esto es exactamente lo que enviar_paquete/protocol.c soporta en la línea 71-90.
@@ -368,10 +377,13 @@ static void* rutina_timer_quantum(void* arg) {
 
     if (!ok) {
         log_warning(logger, "## No se pudo enviar la interrupcion de quantum al JID %d", t->jid);
+        liberar_timer(t);
+        liberar_timer(t);
         return NULL;
     }
 
     log_info(logger, "## (%d) Interrupción enviada al Core %d (fin de quantum)", t->jid, fd);
+    liberar_timer(t);
     return NULL;
 }
 
@@ -502,6 +514,7 @@ t_job* crear_job(char* path_pseudocodigo) {
     job->cantidad_page_faults = 0;
     job->cantidad_transiciones_ready_exec = 0;
     job->tamano_max_memoria = 0;
+    memset(&job->timestamp_admision, 0, sizeof(job->timestamp_admision));
     gettimeofday(&job->timestamp_new, NULL);
     
 
@@ -541,9 +554,10 @@ uint64_t t_total_ms = (ahora.tv_sec - job->timestamp_new.tv_sec) * 1000
                     + (ahora.tv_usec - job->timestamp_new.tv_usec) / 1000;
 
 uint64_t t_new_ms = 0;
-if (job->timestamp_ready.tv_sec != 0) {
-    t_new_ms = (job->timestamp_ready.tv_sec - job->timestamp_new.tv_sec) * 1000
-             + (job->timestamp_ready.tv_usec - job->timestamp_new.tv_usec) / 1000;
+if (job->timestamp_admision.tv_sec != 0) {
+    t_new_ms = (job->timestamp_admision.tv_sec - job->timestamp_new.tv_sec) * 1000
+             + (job->timestamp_admision.tv_usec - job->timestamp_new.tv_usec) / 1000;
+
 }
 
     log_info(logger, "## (%d) finalizó su ejecución con motivo de %s. Estadísticas: "
@@ -597,6 +611,7 @@ static void manejar_paquete_del_core(int socket_core, t_paquete* paquete) {
         log_info(logger, "## (%d) Pasa del estado EXEC al estado READY", job->jid);
 
         job->estado = JOB_READY;
+        gettimeofday(&job->timestamp_ready, NULL);
         pthread_mutex_lock(&mutex_cola_ready);
         list_add(cola_ready, job);
         pthread_mutex_unlock(&mutex_cola_ready);
@@ -689,7 +704,6 @@ void lanzar_timer_quantum(int jid, int fd_core, int quantum_ms) {
         existente->activo = false;
         pthread_mutex_unlock(&existente->m);
         list_remove_element(timers_quantum, existente);
-        free(existente);
     }
     list_add(timers_quantum, t);
     pthread_mutex_unlock(&mutex_timers_quantum);
@@ -707,7 +721,6 @@ void detener_timer_quantum(int jid) {
         t->activo = false;
         pthread_mutex_unlock(&t->m);
         list_remove_element(timers_quantum, t);
-        free(t);
     }
     pthread_mutex_unlock(&mutex_timers_quantum);
 }

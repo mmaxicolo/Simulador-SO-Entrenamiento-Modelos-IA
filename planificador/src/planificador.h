@@ -35,6 +35,7 @@ typedef struct {
     char* path_pseudocodigo;   // nombre del archivo de instrucciones del Job
     struct timeval timestamp_new;
     struct timeval timestamp_ready;
+    struct timeval timestamp_admision;
     struct timeval timestamp_exec;
     uint64_t tiempo_total_ready_ms;   // acumulado: se suma al salir de READY
     uint32_t cantidad_syscalls;
