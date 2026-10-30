@@ -48,6 +48,9 @@ typedef enum {
     PLACA_ESCRIBIR_BYTES,
     PLACA_DESLOCKEAR,
     
+    MARCO,
+    DESLOCKEAR_PAGINAS,
+    ALLOC,
 } op_code;
 
 typedef struct {
