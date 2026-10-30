@@ -16,8 +16,12 @@ typedef struct {
 
 // Una entrada de la tabla de paginas = una pagina del Job.
 typedef struct {
-    bool presente;   // la pagina esta cargada en un marco
-    int marco;       // si presente, en que marco (sino, -1)
+    bool asignada;          // true si pertenece a un ALLOC vigente (false si se libero con FREE)
+    bool presente;          // Bit de Presencia (P): true si esta cargada en un marco de RAM
+    int marco;              // si presente == true, en que marco fisico esta (sino, -1)
+    int tamanio_alloc;      // en la 1ra pagina de un ALLOC guarda el tamaño en bytes pedido (para el log de FREE)
+    int cant_paginas_alloc; // en la 1ra pagina de un ALLOC guarda cuantas paginas abarca ese ALLOC
+    int slot_offload; // indica el slot del disco de esta pagina luego del ALLOC
 } t_pagina;
 
 // Tabla de paginas de un Job: array indexado por nro de pagina.
@@ -32,5 +36,20 @@ void memoria_datos_init(t_log* logger, int tam_memoria, int tam_pagina);
 // Libera la memoria de datos y el array de marcos.
 void memoria_datos_destroy(void);
 
+// // // operaciones memoria // // //
+
 int memoria_datos_alloc(uint32_t jid, int tamanio);
+
+void memoria_datos_free(uint32_t jid, int direccion_logica);
+
+void memoria_datos_finalizar_job(uint32_t jid);
+
+void memoria_datos_leer(uint32_t jid, uint32_t dir_fisica, uint32_t tamanio, void* destino);
+
+void memoria_datos_escribir(uint32_t jid, uint32_t dir_fisica, uint32_t tamanio, const void* origen);
+
+int memoria_datos_obtener_marco(int direccion_logica);
+
+void memoria_datos_deslockear_paginas(uint32_t jid);
+
 #endif

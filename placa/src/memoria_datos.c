@@ -17,26 +17,166 @@ static t_dictionary* tablas_por_job = NULL;  // clave: JID (string) -> t_tabla_j
 static pthread_mutex_t mutex_memoria = PTHREAD_MUTEX_INITIALIZER;
 static t_log* logger_placa = NULL;
 
-// // // // // // // // // // // //   HELPERS PRIVADOS   // // // // // // // // // // // //
+// // // // // // // // // // // //   HELPERS PRIVADOS: CONVERSIONES Y DIRECCIONES   // // // // // // // // // // // //
 
-// Devuelve la tabla del Job. Si no existe todavia, la crea vacia y la guarda.
-// Asume que el mutex ya esta tomado por quien llama.
-static t_tabla_job* obtener_o_crear_tabla(char* clave){
-    t_tabla_job* tabla = dictionary_get(tablas_por_job, clave);
-    if (tabla == NULL) {
-        tabla = malloc(sizeof(t_tabla_job));
-        tabla->paginas = NULL;   // todavia no tiene ninguna pagina
-        tabla->cantidad = 0;
-        dictionary_put(tablas_por_job, clave, tabla);
+// Convierte un JID numérico en clave string para usar en el diccionario (hay que hacer free luego).
+static char* jid_a_clave(uint32_t jid) {
+    return string_itoa(jid);
+}
+
+// Calcula cuántas páginas enteras se necesitan para cubrir 'tamanio_bytes' (redondeo hacia arriba).
+static int calcular_cantidad_paginas(int tamanio_bytes) {
+    return (tamanio_bytes + tamanio_pagina - 1) / tamanio_pagina;
+}
+
+// Convierte un número de página en su dirección lógica de inicio.
+static int pagina_a_direccion_logica(int nro_pagina) {
+    return nro_pagina * tamanio_pagina;
+}
+
+// Convierte una dirección lógica en el número de página correspondiente.
+static int direccion_logica_a_pagina(int direccion_logica) {
+    return direccion_logica / tamanio_pagina;
+}
+
+// Devuelve el puntero en RAM (dentro de 'void* memoria') donde empieza una dirección física.
+static void* puntero_en_memoria_fisica(uint32_t direccion_fisica) {
+    return (char*)memoria + direccion_fisica;
+}
+
+// Devuelve el puntero en RAM donde empieza un marco físico específico.
+static void* puntero_inicio_marco(int nro_marco) {
+    return (char*)memoria + (nro_marco * tamanio_pagina);
+}
+
+
+// // // // // // // // // // // //   HELPERS PRIVADOS: GESTIÓN DE MARCOS (FRAMES)   // // // // // // // // // // // //
+
+// Deja un marco físico limpio y marcado como libre.
+static void liberar_marco(int nro_marco) {
+    marcos[nro_marco].ocupado = false;
+    marcos[nro_marco].lockeado = false;
+    marcos[nro_marco].jid = 0;
+    marcos[nro_marco].nro_pagina = 0;
+}
+
+// Asigna un marco físico a una página específica de un Job.
+static void ocupar_marco(int nro_marco, uint32_t jid, uint32_t nro_pagina) {
+    marcos[nro_marco].ocupado = true;
+    marcos[nro_marco].lockeado = false;
+    marcos[nro_marco].jid = jid;
+    marcos[nro_marco].nro_pagina = nro_pagina;
+}
+
+// Busca el primer marco físico libre en la memoria. Devuelve el nro de marco, o -1 si están todos ocupados.
+static int buscar_marco_libre(void) {
+    for (int i = 0; i < cantidad_marcos; i++) {
+        if (!marcos[i].ocupado) {
+            return i;
+        }
     }
+    return -1;
+}
+
+
+// // // // // // // // // // // //   HELPERS PRIVADOS: GESTIÓN DE PÁGINAS Y TABLAS   // // // // // // // // // // // //
+
+// Inicializa una entrada de página recién creada por un ALLOC (sin marco asignado todavía: paginación bajo demanda).
+static void inicializar_pagina_asignada(t_pagina* pagina) {
+    pagina->asignada = true;
+    pagina->presente = false;
+    pagina->marco = -1;
+    pagina->tamanio_alloc = 0;
+    pagina->cant_paginas_alloc = 0;
+}
+
+// Si la página estaba presente en RAM, libera el marco físico que ocupaba y la marca como no presente.
+static void desalojar_pagina_de_memoria(t_pagina* pagina) {
+    if (pagina->presente && pagina->marco >= 0) {
+        liberar_marco(pagina->marco);
+    }
+    pagina->presente = false;
+    pagina->marco = -1;
+}
+
+// Elimina la página por completo del Job (sirve para FREE y FINALIZAR_JOB)
+static void liberar_pagina(t_pagina* pagina) {
+    desalojar_pagina_de_memoria(pagina);
+    pagina->asignada = false;
+    // offload
+}
+
+// Busca la tabla de páginas de un Job que ya existe (devuelve NULL si el Job no tiene tabla).
+// Asume que 'mutex_memoria' ya está tomado.
+static t_tabla_job* obtener_tabla_job(uint32_t jid) {
+    char* clave = jid_a_clave(jid);
+    t_tabla_job* tabla = dictionary_get(tablas_por_job, clave);
+    free(clave);
     return tabla;
 }
 
+// Devuelve la tabla del Job. Si no existe todavía, la crea vacía y la guarda en el diccionario.
+// Asume que 'mutex_memoria' ya está tomado.
+static t_tabla_job* obtener_o_crear_tabla_job(uint32_t jid) {
+    char* clave = jid_a_clave(jid);
+    t_tabla_job* tabla = dictionary_get(tablas_por_job, clave);
+    if (tabla == NULL) {
+        tabla = malloc(sizeof(t_tabla_job));
+        tabla->paginas = NULL;   // todavía no tiene ninguna página
+        tabla->cantidad = 0;
+        dictionary_put(tablas_por_job, clave, tabla);
+    }
+    free(clave);
+    return tabla;
+}
+
+// Agranda la tabla del Job agregando 'cant_paginas' nuevas al final y devuelve el nro de la primera página agregada.
+static int agregar_paginas_a_tabla(t_tabla_job* tabla, int cant_paginas, int tamanio_bytes) {
+    int pagina_inicial = tabla->cantidad;
+    int nueva_cantidad = tabla->cantidad + cant_paginas;
+
+    tabla->paginas = realloc(tabla->paginas, nueva_cantidad * sizeof(t_pagina));
+
+    for (int i = pagina_inicial; i < nueva_cantidad; i++) {
+        inicializar_pagina_asignada(&tabla->paginas[i]);
+    }
+
+    // En la primera página del bloque guardamos los datos del ALLOC para poder recuperarlos cuando hagan FREE
+    tabla->paginas[pagina_inicial].tamanio_alloc = tamanio_bytes;
+    tabla->paginas[pagina_inicial].cant_paginas_alloc = cant_paginas;
+
+    tabla->cantidad = nueva_cantidad;
+    return pagina_inicial;
+}
+
+// Libera todas las páginas de la tabla (y sus marcos/offload) y luego libera la memoria de la estructura.
+static void tabla_job_destruir(t_tabla_job* tabla) {
+    if (tabla == NULL) return;
+
+    for (int i = 0; i < tabla->cantidad; i++) {
+        if (tabla->paginas[i].asignada) {
+            liberar_pagina(&tabla->paginas[i]);
+        }
+    }
+
+    free(tabla->paginas);
+    free(tabla);
+}
+
+// Quita la tabla del Job del diccionario 'tablas_por_job' y la destruye (liberando sus páginas y marcos).
+// Asume que 'mutex_memoria' ya está tomado.
+static void eliminar_y_destruir_tabla_job(uint32_t jid) {
+    char* clave = jid_a_clave(jid);
+    t_tabla_job* tabla = dictionary_remove(tablas_por_job, clave);
+    free(clave);
+
+    tabla_job_destruir(tabla);
+}
 
 
 // // // // // // // // // // // //   INIT / DESTROY   // // // // // // // // // // // //
 
-void memoria_datos_init(t_log* logger, int tam_memoria, int tam_pagina){
+void memoria_datos_init(t_log* logger, int tam_memoria, int tam_pagina) {
     logger_placa = logger;
     tamanio_pagina = tam_pagina;
     cantidad_marcos = tam_memoria / tam_pagina;
@@ -46,22 +186,14 @@ void memoria_datos_init(t_log* logger, int tam_memoria, int tam_pagina){
     tablas_por_job = dictionary_create();
 
     for (int i = 0; i < cantidad_marcos; i++) {
-        marcos[i].ocupado = false;
-        marcos[i].lockeado = false;
-        marcos[i].jid = 0;
-        marcos[i].nro_pagina = 0;
+        liberar_marco(i);
     }
 
     log_info(logger_placa, "Memoria de datos inicializada: %d bytes, %d marcos de %d bytes",
              tam_memoria, cantidad_marcos, tam_pagina);
 }
 
-static void tabla_job_destruir(t_tabla_job* tabla){
-    free(tabla->paginas);
-    free(tabla);
-}
-
-void memoria_datos_destroy(void){
+void memoria_datos_destroy(void) {
     if (tablas_por_job != NULL)
         dictionary_destroy_and_destroy_elements(
             tablas_por_job, (void (*)(void*))tabla_job_destruir);
@@ -72,37 +204,94 @@ void memoria_datos_destroy(void){
     tablas_por_job = NULL;
 }
 
+
 // // // // // // // // // // // //   OPERACIONES   // // // // // // // // // // // //
 
-int memoria_datos_alloc(uint32_t jid, int tamanio){
-    int cant_paginas = (tamanio + tamanio_pagina - 1) / tamanio_pagina; //  para el 
-
-    char* clave = string_itoa(jid);
+int memoria_datos_alloc(uint32_t jid, int tamanio) {
+    int cant_paginas = calcular_cantidad_paginas(tamanio);
 
     pthread_mutex_lock(&mutex_memoria);
 
-    t_tabla_job* tabla = obtener_o_crear_tabla(clave);
-
-
-    int direccion_logica = tabla->cantidad * tamanio_pagina;
-
-    int nueva_cantidad = tabla->cantidad + cant_paginas;
-    tabla->paginas = realloc(tabla->paginas, nueva_cantidad * sizeof(t_pagina));
-
-
-    for ( int i = tabla->cantidad; i < nueva_cantidad; i++){
-             tabla->paginas[i].presente = false;
-            tabla->paginas[i].marco = -1;
-    }
-    tabla->cantidad = nueva_cantidad;
-
+    t_tabla_job* tabla = obtener_o_crear_tabla_job(jid);
+    int pagina_inicial = agregar_paginas_a_tabla(tabla, cant_paginas, tamanio);
+    int direccion_logica = pagina_a_direccion_logica(pagina_inicial);
 
     pthread_mutex_unlock(&mutex_memoria);
-
-    free(clave);
 
     log_info(logger_placa, "## JID: %u - Asignación - Dirección Lógica: %d - Tamaño: %d",
              jid, direccion_logica, tamanio);
 
     return direccion_logica;
 }
+
+void memoria_datos_free(uint32_t jid, int direccion_logica){
+    int pagina_inicio = direccion_logica_a_pagina(direccion_logica);
+    pthread_mutex_lock(&mutex_memoria);
+    t_tabla_job* tabla = obtener_tabla_job(jid);
+    int tamanio = tabla->paginas[pagina_inicio].tamanio_alloc;
+    int cantidad_paginas = tabla->paginas[pagina_inicio].cant_paginas_alloc;
+    for(int i = pagina_inicio; i < pagina_inicio + cantidad_paginas; i++) liberar_pagina(&tabla->paginas[i]);
+    log_info(logger_placa, "## JID: %u - Liberación - Dirección Lógica: %d - Tamaño: %d", jid, direccion_logica, tamanio);
+    pthread_mutex_unlock(&mutex_memoria);
+}
+
+void memoria_datos_finalizar_job(uint32_t jid){
+    pthread_mutex_lock(&mutex_memoria);
+    eliminar_y_destruir_tabla_job(jid);
+    pthread_mutex_unlock(&mutex_memoria);
+}
+
+int memoria_datos_obtener_marco(int nro_pagina, uint32_t jid){
+    pthread_mutex_lock(&mutex_memoria);
+    
+    t_pagina* pagina = &tabla->paginas[nro_pagina];
+    t_tabla_job* tabla = obtener_tabla_job(jid);
+
+    int marco;
+
+    if (pagina->presente){
+        marco = pagina->marco;
+        marcos[marco].lockeado = true;
+    }else{
+        marco = -1
+    }
+
+    pthread_mutex_unlock(&mutex_memoria);
+    return marco;
+}
+
+void memoria_datos_deslockear_paginas(uint32_t jid){
+    pthread_mutex_lock(&mutex_memoria);
+
+    for (int i = 0; i < cantidad_marcos ;i++ ){
+          if (marcos[i].lockeado == true && marcos[i].jid == jid){
+            marcos[i].lockeado = false;
+          }
+    }
+    
+    pthread_mutex_unlock(&mutex_memoria);
+}
+
+
+void memoria_datos_leer(uint32_t jid, uint32_t dir_fisica, uint32_t tamanio,  void* destino){
+    pthread_mutex_lock(&mutex_memoria);
+    memcpy(destino, puntero_en_memoria_fisica(dir_fisica), tamanio);
+    pthread_mutex_unlock(&mutex_memoria);
+
+    log_info(logger_placa, "## JID: %u - Lectura - Dir. Física: %u - Tamaño: %u",
+             jid, dir_fisica, tamanio);
+}
+
+
+void memoria_datos_escribir(uint32_t jid, uint32_t dir_fisica, uint32_t tamanio, void* origen){
+    pthread_mutex_lock(&mutex_memoria);
+    memcpy(puntero_en_memoria_fisica(dir_fisica), origen, tamanio);
+    log_info(logger_placa, "## JID: %u - Escritura - Dir. Física: %u - Tamaño: %u",jid, dir_fisica, tamanio);
+    pthread_mutex_unlock(&mutex_memoria);
+}
+
+
+
+
+
+
