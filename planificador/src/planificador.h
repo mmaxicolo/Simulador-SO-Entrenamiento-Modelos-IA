@@ -22,7 +22,9 @@ typedef enum {
 typedef enum {
     MOTIVO_EXIT,            // el Job terminó por syscall EXIT
     MOTIVO_QUANTUM,         // se acabó el quantum (desalojo por RR)
-    MOTIVO_INTERRUPCION     // una interrupción externa (futuro, no se usa en check 2)
+    MOTIVO_INTERRUPCION,     // una interrupción externa (futuro, no se usa en check 2)
+    MOTIVO_PAGE_FAULT,         
+    MOTIVO_SYSCALL_BLOQUEANTE 
 } t_motivo_liberacion;
 
 
@@ -44,6 +46,7 @@ typedef struct {
     uint32_t cantidad_page_faults;
     uint32_t cantidad_transiciones_ready_exec;
     uint32_t tamano_max_memoria;
+    uint32_t nro_pagina_fault; 
 
 } t_job;
 
@@ -73,11 +76,20 @@ extern int quantum;
 
 extern t_log* logger;
 
+extern int fd_storage;
+
+// Configuración de los Servicios (Loader, el Labeler y el Logger) 
+extern char* path_datos;     
+extern int retardo_loader; 
+extern char* path_reportes;     
+
 t_job* crear_job(char* path_pseudocodigo);
 void bloquear_job(t_job* job, char* motivo_bloqueo);
 void desbloquear_job(t_job* job);
 void finalizar_job(t_job* job, char* motivo_fin);
 void intentar_despachar(void);
+
+t_job* buscar_job_por_jid(int jid);
 
 // Quantum
 void lanzar_timer_quantum(int jid, int fd_core, int quantum_ms);

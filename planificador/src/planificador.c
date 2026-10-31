@@ -292,14 +292,16 @@ void quitar_core_libre(int fd_core) {
 // ---- Helpers privados ----
 static const char* nombre_motivo(t_motivo_liberacion m) {
     switch (m) {
-        case MOTIVO_EXIT:         return "EXIT";
-        case MOTIVO_QUANTUM:      return "QUANTUM";
-        case MOTIVO_INTERRUPCION: return "INTERRUPCION";
+        case MOTIVO_EXIT:               return "EXIT";
+        case MOTIVO_QUANTUM:            return "QUANTUM";
+        case MOTIVO_INTERRUPCION:       return "INTERRUPCION";
+        case MOTIVO_PAGE_FAULT:         return "PAGE_FAULT";
+        case MOTIVO_SYSCALL_BLOQUEANTE: return "SYSCALL_BLOQUEANTE";
     }
     return "DESCONOCIDO";
 }
 
-static t_job* buscar_job_por_jid(int jid) {
+t_job* buscar_job_por_jid(int jid) {
     pthread_mutex_lock(&mutex_todos_los_jobs);
     t_job* encontrado = NULL;
     for (int i = 0; i < list_size(todos_los_jobs); i++) {
