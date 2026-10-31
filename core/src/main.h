@@ -9,10 +9,10 @@
 #include <instrucciones.h>
 #include <utils/contexto_ejecucion.h>
 
-typedef struct {
-    uint32_t dir_fisica;
-    uint32_t tamanio;
-} t_bloque_memoria;
+//typedef struct {
+//    uint32_t dir_fisica;
+//    uint32_t tamanio;
+//} t_bloque_memoria;
 
 // Contexto de ejecución que viaja entre Planificador y Core
 typedef struct {

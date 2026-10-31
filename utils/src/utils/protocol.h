@@ -3,6 +3,9 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdlib.h>
+#include <commons/collections/list.h>
+#include <utils/contexto_ejecucion.h>
 
 typedef enum {
     HANDSHAKE_PLANIFICADOR = 1,
@@ -64,6 +67,11 @@ typedef struct {
     t_buffer* buffer;
 } t_paquete;
 
+typedef struct {
+    uint32_t direccion_fisica;
+    uint32_t tamanio;
+} t_bloque_memoria;
+
 char* nombre_modulo(op_code codigo);
 
 // PROTOCOLOS COMUNICACION (HANDSHAKES)
@@ -98,6 +106,28 @@ void buffer_deserializar_free(t_buffer* buffer, uint32_t* jid, uint32_t* dir_log
 void buffer_deserializar_pagina(t_buffer* buffer, uint32_t* jid, uint32_t* nro_pagina);
 void buffer_deserializar_leer_bytes(t_buffer* buffer, uint32_t* jid, uint32_t* dir_fisica, uint32_t* tamanio);
 void buffer_deserializar_escribir_bytes(t_buffer* buffer, uint32_t* jid, uint32_t* dir_fisica, uint32_t* tamanio, void** datos);
+
+// ---- Check 3: contexto de ejecución y rangos de memoria ----
+
+// El Core devuelve el contexto de ejecución de dos formas distintas:
+//   - CORE_LIBERADO           -> solo t_contexto_ejecucion (56 bytes: los registros)
+//   - PAGE_FAULT / LOAD_BATCH -> t_contexto_job (60 bytes: JID + los registros)
+// Estos dos helpers dejan el formato explícito en el código que los usa.
+void buffer_deserializar_contexto_job(t_buffer* buffer, t_contexto_ejecucion* contexto);
+void buffer_deserializar_contexto_ejecucion(t_buffer* buffer, t_contexto_ejecucion* contexto);
+
+// Deserializa el contexto detectando el formato por el tamaño del buffer.
+// Resuelve que el Core mande PAGE_FAULT con y sin el JID adelante:
+//   - 60 bytes -> formato t_contexto_ejecucion (sin JID)
+//   - 64 bytes -> formato t_contexto_job (con JID)
+// Si el tamaño no corresponde a ninguno de los dos, no toca el contexto y
+// devuelve false, para que el llamador lo trate como un paquete corrupto.
+bool buffer_deserializar_contexto_tolerante(t_buffer* buffer, t_contexto_ejecucion* contexto);
+
+// Lista de pares [DireccionFisica; Tamaño] que manda el Core.
+// Devuelve una t_list de t_bloque_memoria* (cada uno malloc'd).
+// El que llama la libera con list_destroy_and_destroy_elements(lista, free).
+t_list* buffer_deserializar_bloques(t_buffer* buffer);
 
 // RESPUESTAS PLACA
 void responder_codigo(int socket_cliente, op_code codigo);

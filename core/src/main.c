@@ -365,7 +365,7 @@ int main(int argc, char* argv[]) {
                         destruir_paquete(respuesta);
                     
                         t_bloque_memoria* bloque = malloc(sizeof(t_bloque_memoria));
-                        bloque->dir_fisica = (marco * tamanio_pagina) + desplazamiento;
+                        bloque->direccion_fisica = (marco * tamanio_pagina) + desplazamiento;
                         bloque->tamanio = bytes_en_esta_pagina;
                         list_add(bloques, bloque);
                     
