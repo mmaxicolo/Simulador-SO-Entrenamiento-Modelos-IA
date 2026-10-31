@@ -85,7 +85,6 @@ static void atender_free(t_buffer* buffer, t_procesar_conexion_args* arg){
     responder_codigo(arg->fd_cliente, PLACA_OK);
 }
 
-
 static void atender_solicitar_marco(t_buffer* buffer, t_procesar_conexion_args* arg){
     uint32_t jid, nro_pagina;
     buffer_deserializar_pagina(buffer, &jid, &nro_pagina);
@@ -94,10 +93,18 @@ static void atender_solicitar_marco(t_buffer* buffer, t_procesar_conexion_args* 
 
     int marco = memoria_datos_obtener_marco(jid, nro_pagina);
 
-
-    responder_uint32(arg->fd_cliente, MARCO, (uint32_t) marco);
-
+    if (marco == -1)
+        responder_codigo(arg->fd_cliente, PAGE_FAULT);
+    else
+        responder_uint32(arg->fd_cliente, MARCO, (uint32_t) marco);
 }
+
+
+
+
+
+
+
 static void atender_cargar_pagina(t_buffer* buffer, t_procesar_conexion_args* arg){
     uint32_t jid, nro_pagina;
     buffer_deserializar_pagina(buffer, &jid, &nro_pagina);
@@ -108,6 +115,7 @@ static void atender_cargar_pagina(t_buffer* buffer, t_procesar_conexion_args* ar
 
     responder_codigo(arg->fd_cliente, PLACA_OK);
 }
+
 static void atender_deslockear_pagina(t_buffer* buffer, t_procesar_conexion_args* arg){
     uint32_t jid ;
       
@@ -186,7 +194,7 @@ void procesar_operacion(t_paquete* paquete, t_procesar_conexion_args* args){
             atender_cargar_pagina(paquete->buffer, args);
             break;
 
-        case PLACA_DESLOCKEAR:
+        case DESLOCKEAR_PAGINAS:
             atender_deslockear_pagina(paquete->buffer, args);
             break;
 
