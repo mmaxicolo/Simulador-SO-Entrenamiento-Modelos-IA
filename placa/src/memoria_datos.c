@@ -359,7 +359,11 @@ void memoria_datos_free(uint32_t jid, int direccion_logica){
     t_tabla_job* tabla = obtener_tabla_job(jid);
     int tamanio = tabla->paginas[pagina_inicio].tamanio_alloc;
     int cantidad_paginas = tabla->paginas[pagina_inicio].cant_paginas_alloc;
-    for(int i = pagina_inicio; i < pagina_inicio + cantidad_paginas; i++) liberar_pagina(&tabla->paginas[i]);
+    
+    for(int i = pagina_inicio; i < pagina_inicio + cantidad_paginas; i++) {
+    liberar_pagina(&tabla->paginas[i]);
+    }
+
     log_info(logger_placa, "## JID: %u - Liberación - Dirección Lógica: %d - Tamaño: %d", jid, direccion_logica, tamanio);
     pthread_mutex_unlock(&mutex_memoria);
 }
