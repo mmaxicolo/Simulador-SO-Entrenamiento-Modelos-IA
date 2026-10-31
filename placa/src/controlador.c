@@ -61,6 +61,27 @@ static void atender_mensaje(t_buffer* buffer, t_procesar_conexion_args* arg){
     free(mensaje);
 }
 
+static void atender_alloc(t_buffer* buffer, t_procesar_conexion_args* arg){
+    uint32_t jid, tamanio;
+    buffer_deserializar_alloc(buffer, &jid, &tamanio);
+
+    usleep(arg->retardo_memoria * 1000);
+
+    int dir_logica = memoria_datos_alloc(jid, (int)tamanio);
+
+    bool ok = dir_logica >= 0;
+
+    responder_uint32(arg->fd_cliente, ok ? PLACA_OK : PLACA_ERROR, (uint32_t) dir_logica);
+}
+
+static void atender_free(t_buffer* buffer, t_procesar_conexion_args* arg){}
+static void atender_solicitar_marco(t_buffer* buffer, t_procesar_conexion_args* arg){}
+static void atender_cargar_pagina(t_buffer* buffer, t_procesar_conexion_args* arg){}
+static void atender_deslockear_pagina(t_buffer* buffer, t_procesar_conexion_args* arg){}
+static void atender_leer_memoria(t_buffer* buffer, t_procesar_conexion_args* arg){}
+static void atender_escribir_memoria(t_buffer* buffer, t_procesar_conexion_args* arg){}
+
+
 void procesar_operacion(t_paquete* paquete, t_procesar_conexion_args* args){
     switch (paquete->codigo_operacion)  {
         case PLACA_CREAR_JOB:

@@ -13,7 +13,6 @@
 
 
 void * atender_cliente(void* arg){
-
     t_procesar_conexion_args* args = (t_procesar_conexion_args*) arg;
 
     // PROTOCOLO DE CONEXION

@@ -84,13 +84,25 @@ void buffer_leer_bytes(t_buffer* buffer, void* destino, uint32_t tamanio);
 uint32_t buffer_leer_uint32(t_buffer* buffer);
 char* buffer_leer_string(t_buffer* buffer);
 
-// PAQUETES PLACA
+// PAQUETES PLACA (Helpers genéricos y declarativos)
+void buffer_deserializar_un_uint32(t_buffer* buffer, uint32_t* a);
+void buffer_deserializar_dos_uint32(t_buffer* buffer, uint32_t* a, uint32_t* b);
+void buffer_deserializar_tres_uint32(t_buffer* buffer, uint32_t* a, uint32_t* b, uint32_t* c);
+
 void buffer_deserializar_crear_job(t_buffer* buffer, uint32_t* jid, char** nombre_archivo);
 void buffer_deserializar_obtener_instruccion(t_buffer* buffer, uint32_t* jid, uint32_t* pc);
 void buffer_deserializar_finalizar_job(t_buffer* buffer, uint32_t* jid);
+void buffer_deserializar_deslockear(t_buffer* buffer, uint32_t* jid);
+void buffer_deserializar_alloc(t_buffer* buffer, uint32_t* jid, uint32_t* tamanio);
+void buffer_deserializar_free(t_buffer* buffer, uint32_t* jid, uint32_t* dir_logica);
+void buffer_deserializar_pagina(t_buffer* buffer, uint32_t* jid, uint32_t* nro_pagina);
+void buffer_deserializar_leer_bytes(t_buffer* buffer, uint32_t* jid, uint32_t* dir_fisica, uint32_t* tamanio);
+void buffer_deserializar_escribir_bytes(t_buffer* buffer, uint32_t* jid, uint32_t* dir_fisica, uint32_t* tamanio, void** datos);
 
 // RESPUESTAS PLACA
 void responder_codigo(int socket_cliente, op_code codigo);
 void responder_instruccion(int socket_cliente, const char* instruccion);
+void responder_uint32(int socket_cliente, op_code codigo, uint32_t valor);
+void responder_bytes(int socket_cliente, void* datos, uint32_t tamanio);
 
 #endif

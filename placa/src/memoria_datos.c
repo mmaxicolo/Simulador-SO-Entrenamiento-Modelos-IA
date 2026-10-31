@@ -43,6 +43,10 @@ static int direccion_logica_a_pagina(int direccion_logica) {
     return direccion_logica / tamanio_pagina;
 }
 
+static int direccion_fisica_a_marco(int direccion_fisica) {
+    return direccion_fisica / tamanio_pagina;
+}
+
 // Devuelve el puntero en RAM (dentro de 'void* memoria') donde empieza una dirección física.
 static void* puntero_en_memoria_fisica(uint32_t direccion_fisica) {
     return (char*)memoria + direccion_fisica;
@@ -63,6 +67,8 @@ static void liberar_marco(int nro_marco) {
     marcos[nro_marco].jid = 0;
     marcos[nro_marco].nro_pagina = 0;
     marcos[nro_marco].ultimo_uso = 0;
+    marcos[nro_marco].bit_uso = false;
+    marcos[nro_marco].bit_modificado = false;
 }
 
 // Asigna un marco físico a una página específica de un Job.
@@ -73,7 +79,8 @@ static void ocupar_marco(int nro_marco, uint32_t jid, uint32_t nro_pagina) {
     marcos[nro_marco].nro_pagina = nro_pagina;
     marcos[nro_marco].ultimo_uso = 0;
     marcos[nro_marco].ultimo_uso = ++contador_lru;
-    
+    marcos[nro_marco].bit_uso = true;
+    marcos[nro_marco].bit_modificado = false;
 }
 
 // Busca el primer marco físico libre en la memoria. Devuelve el nro de marco, o -1 si están todos ocupados.
@@ -186,13 +193,8 @@ static void eliminar_y_destruir_tabla_job(uint32_t jid) {
     tabla_job_destruir(tabla);
 }
 
-static int buscar_marco_victima(void) {
-    if (strcmp(algoritmo, "LRU") == 0) {
-        return elegir_marco_victima_lru();
-    } else {
-        return elegir_victima_clock_m();
-    }
-}
+// // // // // // // // // // // //   HELPERS PRIVADOS: ALGORITMOS DE REEMPLAZO Y OFFLOAD   // // // // // // // // // // // //
+
 
 static int elegir_marco_victima_lru(void){
     int menor_tiempo = -1;
@@ -208,23 +210,6 @@ static int elegir_marco_victima_lru(void){
     return victima;
 }
 
-static void bajar_victima_al_offload(int victima) {
-    uint32_t jid_victima = marcos[victima].jid;
-    uint32_t pagina_victima = marcos[victima].nro_pagina;
-
-    t_tabla_job* tabla = obtener_tabla_job(jid_victima);
-    t_pagina* pagina = &tabla->paginas[pagina_victima];
-
-    offload_escribir_pagina(pagina->slot_offload, puntero_inicio_marco(victima));
-
-    log_info(logger_placa, "## JID: %u - Bajada al Offload - Página: %u", jid_victima, pagina_victima);
-    log_info(logger_placa, "## Reemplazo - Marco: %d - JID Víctima: %u - Página Víctima: %u", victima, jid_victima, pagina_victima);
-
-    pagina->presente = false;
-    pagina->marco = -1;
-    liberar_marco(victima);
-}
-
 // Avanza la aguja al siguiente marco. Si llega al final, vuelve al marco 0 (reloj circular).
 static void avanzar_aguja_clock(void) {
     puntero_clock = (puntero_clock + 1) % cantidad_marcos;
@@ -234,7 +219,7 @@ static int clock_m_buscar_0_0(void) {
     for (int i = 0; i < cantidad_marcos; i++) {
         int m = puntero_clock;
         avanzar_aguja_clock(); 
-        if (marcos[m].lockeado) continue; 
+        if (!marcos[m].ocupado || marcos[m].lockeado)  continue; 
         if (!marcos[m].bit_uso && !marcos[m].bit_modificado) {
             return m; 
         }
@@ -246,7 +231,7 @@ static int clock_m_buscar_0_1_bajando_uso(void) {
     for (int i = 0; i < cantidad_marcos; i++) {
         int m = puntero_clock;
         avanzar_aguja_clock();
-        if (marcos[m].lockeado) continue; 
+        if (!marcos[m].ocupado || marcos[m].lockeado)  continue; 
         if (!marcos[m].bit_uso && marcos[m].bit_modificado) {
             return m; 
         }
@@ -265,6 +250,30 @@ static int elegir_victima_clock_m(void){
     return -1; // Solo llegaría acá si TODOS los marcos de la Placa estuvieran lockeados
 }
 
+static int buscar_marco_victima(void) {
+    if (strcmp(algoritmo, "LRU") == 0) {
+        return elegir_marco_victima_lru();
+    } else {
+        return elegir_victima_clock_m();
+    }
+}
+
+static void bajar_victima_al_offload(int victima) {
+    uint32_t jid_victima = marcos[victima].jid;
+    uint32_t pagina_victima = marcos[victima].nro_pagina;
+
+    t_tabla_job* tabla = obtener_tabla_job(jid_victima);
+    t_pagina* pagina = &tabla->paginas[pagina_victima];
+
+    offload_escribir_pagina(pagina->slot_offload, puntero_inicio_marco(victima));
+
+    log_info(logger_placa, "## JID: %u - Bajada al Offload - Página: %u", jid_victima, pagina_victima);
+    log_info(logger_placa, "## Reemplazo - Marco: %d - JID Víctima: %u - Página Víctima: %u", victima, jid_victima, pagina_victima);
+
+    pagina->presente = false;
+    pagina->marco = -1;
+    liberar_marco(victima);
+}
 
 
 // // // // // // // // // // // //   INIT / DESTROY   // // // // // // // // // // // //
@@ -372,6 +381,7 @@ int memoria_datos_obtener_marco(uint32_t jid, int nro_pagina){
         marco = pagina->marco;
         marcos[marco].lockeado = true;
         marcos[marco].ultimo_uso = ++contador_lru;
+        marcos[marco].bit_uso = true;
     } else {
         marco = -1;
     }
@@ -393,20 +403,33 @@ void memoria_datos_deslockear_paginas(uint32_t jid){
 }
 
 void memoria_datos_leer(uint32_t jid, uint32_t dir_fisica, uint32_t tamanio,  void* destino){
+    int marco = dir_fisica / tamanio_pagina;
+
     pthread_mutex_lock(&mutex_memoria);
+
     memcpy(destino, puntero_en_memoria_fisica(dir_fisica), tamanio);
+    marcos[marco].ultimo_uso = ++contador_lru;
+    marcos[marco].bit_uso = true;
+
     pthread_mutex_unlock(&mutex_memoria);
 
-    log_info(logger_placa, "## JID: %u - Lectura - Dir. Física: %u - Tamaño: %u",
-             jid, dir_fisica, tamanio);
+    log_info(logger_placa, "## JID: %u - Lectura - Dir. Física: %u - Tamaño: %u", jid, dir_fisica, tamanio);
 }
 
 
 void memoria_datos_escribir(uint32_t jid, uint32_t dir_fisica, uint32_t tamanio, void* origen){
+    int marco = direccion_fisica_a_marco(dir_fisica); 
+
     pthread_mutex_lock(&mutex_memoria);
+
     memcpy(puntero_en_memoria_fisica(dir_fisica), origen, tamanio);
-    log_info(logger_placa, "## JID: %u - Escritura - Dir. Física: %u - Tamaño: %u",jid, dir_fisica, tamanio);
+    marcos[marco].ultimo_uso = ++contador_lru;
+    marcos[marco].bit_uso = true;
+    marcos[marco].bit_modificado = true;
+
     pthread_mutex_unlock(&mutex_memoria);
+
+    log_info(logger_placa, "## JID: %u - Escritura - Dir. Física: %u - Tamaño: %u",jid, dir_fisica, tamanio);
 }
 
 void memoria_datos_cargar_pagina(uint32_t jid, uint32_t nro_pagina){
