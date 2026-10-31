@@ -30,5 +30,7 @@ const char* nombre_servicio(t_tipo_servicio tipo);
 // Precondición: el Job ya fue pasado a BLOCKED con bloquear_job().
 void encolar_en_servicio(t_peticion_servicio* peticion);
 
+void iniciar_servicios(void);
+
 #endif
 

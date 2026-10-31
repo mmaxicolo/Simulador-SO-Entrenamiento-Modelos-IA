@@ -84,12 +84,15 @@ extern int retardo_loader;
 extern char* path_reportes;     
 
 t_job* crear_job(char* path_pseudocodigo);
-void bloquear_job(t_job* job, char* motivo_bloqueo);
+void bloquear_job(t_job* job, t_motivo_liberacion motivo);
 void desbloquear_job(t_job* job);
 void finalizar_job(t_job* job, char* motivo_fin);
 void intentar_despachar(void);
 
 t_job* buscar_job_por_jid(int jid);
+
+// Arranca los Servicios 
+void iniciar_servicios(void);
 
 // Quantum
 void lanzar_timer_quantum(int jid, int fd_core, int quantum_ms);

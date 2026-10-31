@@ -30,3 +30,6 @@ void encolar_en_servicio(t_peticion_servicio* peticion) {
     destruir_peticion(peticion);
     intentar_despachar();
 }
+
+void iniciar_servicios(void) {
+}
