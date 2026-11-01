@@ -6,6 +6,8 @@
 #include <utils/contexto_ejecucion.h>
 #include <commons/log.h>
 #include <sys/time.h> 
+#include <stdbool.h>
+#include <utils/protocol.h>
 
 // ---- Estados del Job (modelo de 5 estados) ----
 typedef enum {
@@ -20,7 +22,9 @@ typedef enum {
 typedef enum {
     MOTIVO_EXIT,            // el Job terminó por syscall EXIT
     MOTIVO_QUANTUM,         // se acabó el quantum (desalojo por RR)
-    MOTIVO_INTERRUPCION     // una interrupción externa (futuro, no se usa en check 2)
+    MOTIVO_INTERRUPCION,     // una interrupción externa (futuro, no se usa en check 2)
+    MOTIVO_PAGE_FAULT,         
+    MOTIVO_SYSCALL_BLOQUEANTE 
 } t_motivo_liberacion;
 
 
@@ -35,9 +39,29 @@ typedef struct {
     char* path_pseudocodigo;   // nombre del archivo de instrucciones del Job
     struct timeval timestamp_new;
     struct timeval timestamp_ready;
+    struct timeval timestamp_admision;
     struct timeval timestamp_exec;
-    uint64_t tiempo_total_ready_ms;
+    uint64_t tiempo_total_ready_ms;   // acumulado: se suma al salir de READY
+    uint32_t cantidad_syscalls;
+    uint32_t cantidad_page_faults;
+    uint32_t cantidad_transiciones_ready_exec;
+    uint32_t tamano_max_memoria;
+    uint32_t nro_pagina_fault; 
+
 } t_job;
+
+// ---- Par [DireccionFisica; Tamaño] que manda el Core, uno por página ----
+typedef struct {
+    uint32_t direccion_fisica;
+    uint32_t tamanio;
+} t_direccion_fisica;
+
+
+// Memoria del Job (a través de la Placa)
+t_list* leer_direcciones_fisicas(t_buffer* buffer);
+bool escribir_memoria_job(int jid, t_list* direcciones, void* datos);
+bool leer_memoria_job(int jid, t_list* direcciones, void* destino);
+void deslockear_paginas_job(int jid);
 
 // ---- Colas por estado ----
 extern t_list* cola_new;
@@ -52,10 +76,23 @@ extern int quantum;
 
 extern t_log* logger;
 
+extern int fd_storage;
+
+// Configuración de los Servicios (Loader, el Labeler y el Logger) 
+extern char* path_datos;     
+extern int retardo_loader; 
+extern char* path_reportes;     
+
 t_job* crear_job(char* path_pseudocodigo);
-void bloquear_job(t_job* job, char* motivo_bloqueo);
+void bloquear_job(t_job* job, t_motivo_liberacion motivo);
 void desbloquear_job(t_job* job);
 void finalizar_job(t_job* job, char* motivo_fin);
+void intentar_despachar(void);
+
+t_job* buscar_job_por_jid(int jid);
+
+// Arranca los Servicios 
+void iniciar_servicios(void);
 
 // Quantum
 void lanzar_timer_quantum(int jid, int fd_core, int quantum_ms);
