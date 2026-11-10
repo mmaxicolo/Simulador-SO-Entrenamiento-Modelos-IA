@@ -76,3 +76,14 @@ void offload_leer_pagina(int pos, void* buffer){
 
     pthread_mutex_unlock(&mutex_offload);
 }
+
+void offload_obtener_estadisticas(int* slots_ocupados, int* slots_totales) {
+    pthread_mutex_lock(&mutex_offload);
+    int ocupados = 0;
+    for (int i = 0; i < cant_slots; i++) {
+        if (slots[i]) ocupados++;
+    }
+    if (slots_ocupados != NULL) *slots_ocupados = ocupados;
+    if (slots_totales != NULL) *slots_totales = cant_slots;
+    pthread_mutex_unlock(&mutex_offload);
+}

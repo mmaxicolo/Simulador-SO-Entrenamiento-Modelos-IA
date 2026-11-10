@@ -5,6 +5,7 @@
 #include "memoria_datos.h"
 #include "controlador.h"
 #include "offload.h"
+#include "consola.h"
 #include <commons/config.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -65,6 +66,11 @@ int main(int argc, char* argv[]) {
 
     int socket_servidor = iniciar_servidor(puerto);
     log_info(logger, "## Servidor placa conectado exitosamente. ");
+
+    // Iniciar hilo de la consola interactiva (INFO / TLS)
+    pthread_t hilo_consola;
+    pthread_create(&hilo_consola, NULL, consola_interactiva, NULL);
+    pthread_detach(hilo_consola);
 
     while(1) {
         int socket_cliente = esperar_cliente(socket_servidor);

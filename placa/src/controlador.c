@@ -159,6 +159,27 @@ static void atender_escribir_memoria(t_buffer* buffer, t_procesar_conexion_args*
         free(datos);
     }
 
+static void atender_leer_memoria_core(t_buffer* buffer, t_procesar_conexion_args* arg){
+    uint32_t jid, dir_fisica;
+    buffer_deserializar_dos_uint32(buffer, &jid, &dir_fisica);
+
+    uint32_t valor = 0;
+    usleep(arg->retardo_memoria * 1000);
+    memoria_datos_leer(jid, dir_fisica, sizeof(uint32_t), &valor);
+
+    responder_uint32(arg->fd_cliente, PLACA_OK, valor);
+}
+
+static void atender_escribir_memoria_core(t_buffer* buffer, t_procesar_conexion_args* arg){
+    uint32_t jid, dir_fisica, valor;
+    buffer_deserializar_tres_uint32(buffer, &jid, &dir_fisica, &valor);
+
+    usleep(arg->retardo_memoria * 1000);
+    memoria_datos_escribir(jid, dir_fisica, sizeof(uint32_t), &valor);
+
+    responder_codigo(arg->fd_cliente, PLACA_OK);
+}
+
 
 void procesar_operacion(t_paquete* paquete, t_procesar_conexion_args* args){
     switch (paquete->codigo_operacion)  {
@@ -194,8 +215,17 @@ void procesar_operacion(t_paquete* paquete, t_procesar_conexion_args* args){
             atender_cargar_pagina(paquete->buffer, args);
             break;
 
+        case PLACA_DESLOCKEAR:
         case DESLOCKEAR_PAGINAS:
             atender_deslockear_pagina(paquete->buffer, args);
+            break;
+
+        case LEER_MEMORIA:
+            atender_leer_memoria_core(paquete->buffer, args);
+            break;
+
+        case ESCRIBIR_MEMORIA:
+            atender_escribir_memoria_core(paquete->buffer, args);
             break;
 
         case PLACA_LEER_BYTES:

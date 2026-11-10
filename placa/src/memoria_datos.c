@@ -3,6 +3,7 @@
 #include <commons/collections/dictionary.h>
 #include <commons/string.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -457,4 +458,78 @@ void memoria_datos_cargar_pagina(uint32_t jid, uint32_t nro_pagina){
     pthread_mutex_unlock(&mutex_memoria);
 
     log_info(logger_placa, "## JID: %u - Subida a Memoria - Página: %u - Marco: %d", jid, nro_pagina, marcoLibre);
+}
+
+// // // COMANDOS DE CONSOLA (INFO y TLS) // // //
+
+void memoria_datos_cmd_info(void) {
+    pthread_mutex_lock(&mutex_memoria);
+
+    // 1. Obtener estadísticas de Offload (slots ocupados y totales)
+    int slots_offload_ocupados = 0;
+    int slots_offload_totales = 0;
+    offload_obtener_estadisticas(&slots_offload_ocupados, &slots_offload_totales);
+
+    int marcos_libres = 0;
+    int marcos_ocupados = 0;
+    int marcos_lockeados = 0;
+
+    for (int i = 0; i < cantidad_marcos; i++) {
+        if (!marcos[i].ocupado) {
+            marcos_libres++;
+        } else {
+            marcos_ocupados++;
+            if (marcos[i].lockeado) {
+                marcos_lockeados++;
+            }
+        }
+    }
+
+    double pct_memoria = (cantidad_marcos > 0) ? ((marcos_ocupados * 100.0) / cantidad_marcos) : 0.0;
+    double pct_offload = (slots_offload_totales > 0) ? ((slots_offload_ocupados * 100.0) / slots_offload_totales) : 0.0;
+    int cant_jobs = dictionary_size(tablas_por_job);
+
+    printf("\n==================== INFO PLACA ====================\n");
+    printf("Memoria ocupada:   %.2f%%\n", pct_memoria);
+    printf("Offload ocupado:   %.2f%%\n", pct_offload);
+    printf("Frames libres:     %d\n", marcos_libres);
+    printf("Frames lockeados:  %d\n", marcos_lockeados);
+    printf("Frames ocupados:   %d\n", marcos_ocupados);
+    printf("Frames totales:    %d\n", cantidad_marcos);
+    printf("Jobs actuales:     %d\n", cant_jobs);
+    printf("====================================================\n\n");
+
+    pthread_mutex_unlock(&mutex_memoria);
+}
+
+// Función auxiliar que dictionary_iterator ejecuta para cada Job
+static void imprimir_tls_job(char* clave_jid, void* valor) {
+    t_tabla_job* tabla = (t_tabla_job*) valor;
+    int paginas_residentes = 0;
+    int paginas_totales = 0;
+
+    for (int i = 0; i < tabla->cantidad; i++) {
+        if (tabla->paginas[i].asignada) {
+            paginas_totales++;
+            if (tabla->paginas[i].presente) {
+                paginas_residentes++;
+            }
+        }
+    }
+
+    printf("  JID: %-5s | Páginas Residentes: %-4d | Páginas Totales: %-4d\n", clave_jid, paginas_residentes, paginas_totales);
+}
+
+void memoria_datos_cmd_tls(void) {
+    pthread_mutex_lock(&mutex_memoria);
+
+    printf("\n================ TLS (Jobs en Memoria) ================\n");
+    if (dictionary_is_empty(tablas_por_job)) {
+        printf("(No hay Jobs registrados en la Placa)\n");
+    } else {
+        dictionary_iterator(tablas_por_job, imprimir_tls_job);
+    }
+    printf("=======================================================\n\n");
+
+    pthread_mutex_unlock(&mutex_memoria);
 }
