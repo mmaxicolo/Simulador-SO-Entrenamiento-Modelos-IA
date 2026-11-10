@@ -6,6 +6,8 @@
 #include <utils/protocol.h>
 #include <pthread.h>
 #include <unistd.h>
+#include "filesystem.h"
+#include "consola.h"
 
 typedef struct {
     int fd_cliente;
@@ -51,6 +53,16 @@ int main(int argc, char* argv[]) {
     int socket_servidor = iniciar_servidor(puerto);
 
     log_info(logger, "## Servidor storage listo para recibir conexiones");
+
+    if (!fs_init(config, logger)) {
+        log_error(logger, "Fallo al inicializar el File System");
+        return 1;
+    }
+
+    // Iniciar hilo de la consola interactiva
+    pthread_t hilo_consola;
+    pthread_create(&hilo_consola, NULL, consola_interactiva, NULL);
+    pthread_detach(hilo_consola);
     
     while(1) {
         int socket_cliente = esperar_cliente(socket_servidor);
