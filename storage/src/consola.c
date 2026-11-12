@@ -111,7 +111,7 @@ void* consola_interactiva(void* arg) {
             } else if (strcasecmp(cmd, "RM") == 0) {
                 if (tokens[1] == NULL) {
                     printf("Uso: RM <CheckpointName>\n");
-                } else if (fs_eliminar_checkpoint(tokens[1])) {
+                } else if (fs_eliminar_checkpoint(tokens[1], NULL)) {
                     printf("Checkpoint '%s' eliminado correctamente.\n", tokens[1]);
                 } else {
                     printf("Error: No se encontro el Checkpoint '%s'.\n", tokens[1]);

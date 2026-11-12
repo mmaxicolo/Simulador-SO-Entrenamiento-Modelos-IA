@@ -44,13 +44,15 @@ void fs_cmd_info(void);
 /* Comando de consola LS: lista todas las entradas ocupadas del directorio */
 void fs_cmd_ls(void);
 
-/* Elimina un Checkpoint del directorio y libera sus bloques en la tabla FAT */
-bool fs_eliminar_checkpoint(const char* nombre);
+/* Elimina un Checkpoint del directorio y libera sus bloques en la tabla FAT.
+   Si out_tamanio no es NULL, escribe el tamaño que tenía el archivo eliminado. */
+bool fs_eliminar_checkpoint(const char* nombre, uint32_t* out_tamanio);
 
 /* Crea o sobrescribe un Checkpoint con los datos y tamaño indicados */
 bool fs_guardar_checkpoint(const char* nombre, const void* datos, uint32_t tamanio);
 
-/* Lee hasta cant_bytes de un Checkpoint. Reserva *out_datos (debe liberarse con free) */
+/* Lee un Checkpoint. Si cant_bytes == 0, lee el archivo completo (según entrada.tamanio).
+   Reserva *out_datos con malloc (debe liberarse con free) y setea *out_leidos. */
 bool fs_leer_checkpoint(const char* nombre, uint32_t cant_bytes, void** out_datos, uint32_t* out_leidos);
 
 #endif /* FILESYSTEM_H_ */

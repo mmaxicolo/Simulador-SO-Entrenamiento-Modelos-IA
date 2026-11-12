@@ -252,12 +252,12 @@ void fs_cmd_info(void) {
     printf("---------------------------------------------\n");
     printf("  Bloques Reservados (Admin):   %u (0 a %u)\n", bloque_inicio_datos, bloque_inicio_datos - 1);
     printf("    - Superbloque:              1 bloque  (0)\n");
-    printf("    - Tabla FAT:                %u bloques (%u a %u)\n", bloques_fat, bloque_inicio_fat, bloque_inicio_dir - 1);
-    printf("    - Directorio Raiz:          %u bloques (%u a %u)\n", bloques_directorio, bloque_inicio_dir, bloque_inicio_datos - 1);
+    printf("    - Tabla FAT:                %u bloques (%u a %u)\n", bloques_fat, bloque_inicio_fat, bloque_inicio_directorio - 1);
+    printf("    - Directorio Raiz:          %u bloques (%u a %u)\n", bloques_directorio, bloque_inicio_directorio, bloque_inicio_datos - 1);
     printf("  Bloques de Datos Totales:     %u (del %u al %u)\n", bloques_datos_totales, bloque_inicio_datos, cant_bloques - 1);
     printf("    - Libres:                   %u\n", bloques_datos_libres);
     printf("    - Ocupados:                 %u\n", bloques_datos_ocupados);
-    printf("  Entradas Máx. Directorio:     %u archivos\n", cant_entradas_dir);
+    printf("  Entradas Máx. Directorio:     %u archivos\n", cant_entradas_directorio);
     printf("=============================================\n\n");
 
     pthread_mutex_unlock(&mutex_fs);
@@ -281,7 +281,7 @@ void fs_cmd_ls(void) {
     uint32_t idx_global = 0;
 
     for (uint32_t b = 0; b < bloques_directorio; b++) {
-        leer_bloque(bloque_inicio_dir + b, buffer_bloque);
+        leer_bloque(bloque_inicio_directorio + b, buffer_bloque);
 
         for (uint32_t e = 0; e < entradas_por_bloque; e++) {
             t_entrada_directorio* entrada = (t_entrada_directorio*)((char*)buffer_bloque + (e * sizeof(t_entrada_directorio)));
@@ -319,7 +319,7 @@ static bool buscar_entrada_directorio(const char* nombre, uint32_t* out_bloque, 
     void* buffer_bloque = malloc(tam_bloque);
 
     for (uint32_t b = 0; b < bloques_directorio; b++) {
-        uint32_t nro_bloque = bloque_inicio_dir + b;
+        uint32_t nro_bloque = bloque_inicio_directorio + b;
         leer_bloque(nro_bloque, buffer_bloque);
 
         for (uint32_t e = 0; e < entradas_por_bloque; e++) {
@@ -346,7 +346,7 @@ static bool buscar_entrada_libre_directorio(uint32_t* out_bloque, uint32_t* out_
     void* buffer_bloque = malloc(tam_bloque);
 
     for (uint32_t b = 0; b < bloques_directorio; b++) {
-        uint32_t nro_bloque = bloque_inicio_dir + b;
+        uint32_t nro_bloque = bloque_inicio_directorio + b;
         leer_bloque(nro_bloque, buffer_bloque);
 
         for (uint32_t e = 0; e < entradas_por_bloque; e++) {
@@ -393,7 +393,7 @@ static void liberar_cadena_fat(uint32_t primer_bloque) {
     }
 }
 
-bool fs_eliminar_checkpoint(const char* nombre) {
+bool fs_eliminar_checkpoint(const char* nombre, uint32_t* out_tamanio) {
     pthread_mutex_lock(&mutex_fs);
 
     if (!archivo_volumen) {
@@ -409,6 +409,10 @@ bool fs_eliminar_checkpoint(const char* nombre) {
     if (!buscar_entrada_directorio(nombre, &nro_bloque_dir, &offset_dir, &entrada)) {
         pthread_mutex_unlock(&mutex_fs);
         return false;
+    }
+
+    if (out_tamanio != NULL) {
+        *out_tamanio = entrada.tamanio;
     }
 
     // 1. Liberar todos los bloques de la cadena en la FAT y sincronizar a disco
@@ -538,7 +542,8 @@ bool fs_leer_checkpoint(const char* nombre, uint32_t cant_bytes, void** out_dato
         return false;
     }
 
-    uint32_t bytes_objetivo = (cant_bytes < entrada.tamanio) ? cant_bytes : entrada.tamanio;
+    // Si cant_bytes == 0, leemos el archivo completo
+    uint32_t bytes_objetivo = (cant_bytes == 0 || cant_bytes > entrada.tamanio) ? entrada.tamanio : cant_bytes;
     if (bytes_objetivo == 0) {
         *out_datos = NULL;
         *out_leidos = 0;
