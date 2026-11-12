@@ -22,5 +22,7 @@ void offload_escribir_pagina(int slot, void * buffer);
 // Sube una pagina desde el offload  hacia el buffer
 void offload_leer_pagina(int slot,  void *buffer);
 
+// Obtiene la cantidad de slots ocupados y totales para la consola (INFO)
+void offload_obtener_estadisticas(int* slots_ocupados, int* slots_totales);
 
 #endif
