@@ -197,6 +197,14 @@ void buffer_deserializar_escribir_bytes(t_buffer* buffer, uint32_t* jid, uint32_
     buffer_leer_bytes(buffer, *datos, *tamanio);
 }
 
+// Helpers específicos y declarativos de protocolo para Storage
+void buffer_deserializar_guardar_checkpoint(t_buffer* buffer, char** nombre, uint32_t* tamanio, void** datos){
+    *nombre = buffer_leer_string(buffer);
+    buffer_deserializar_un_uint32(buffer, tamanio);
+    *datos = malloc(*tamanio);
+    buffer_leer_bytes(buffer, *datos, *tamanio);
+}
+
 // ---- Check 3: contexto de ejecución y rangos de memoria ----
 
 // Formato t_contexto_job: { JID, t_contexto_ejecucion registros }

@@ -99,12 +99,6 @@ static void atender_solicitar_marco(t_buffer* buffer, t_procesar_conexion_args* 
         responder_uint32(arg->fd_cliente, MARCO, (uint32_t) marco);
 }
 
-
-
-
-
-
-
 static void atender_cargar_pagina(t_buffer* buffer, t_procesar_conexion_args* arg){
     uint32_t jid, nro_pagina;
     buffer_deserializar_pagina(buffer, &jid, &nro_pagina);
@@ -130,6 +124,7 @@ static void atender_deslockear_pagina(t_buffer* buffer, t_procesar_conexion_args
         responder_codigo(arg->fd_cliente, PLACA_OK);
     }
 }
+
 static void atender_leer_memoria(t_buffer* buffer, t_procesar_conexion_args* arg){
   uint32_t jid, dir_fisica, tamanio;
 
@@ -146,6 +141,7 @@ static void atender_leer_memoria(t_buffer* buffer, t_procesar_conexion_args* arg
     free(datos);
 
 }
+
 static void atender_escribir_memoria(t_buffer* buffer, t_procesar_conexion_args* arg){
         uint32_t jid, dir_fisica, tamanio;
         void* datos;
@@ -159,7 +155,7 @@ static void atender_escribir_memoria(t_buffer* buffer, t_procesar_conexion_args*
         responder_codigo(arg->fd_cliente,PLACA_OK);
 
         free(datos);
-    }
+}
 
 static void atender_leer_memoria_core(t_buffer* buffer, t_procesar_conexion_args* arg){
     uint32_t jid, dir_fisica;

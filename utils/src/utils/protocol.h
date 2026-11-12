@@ -50,10 +50,16 @@ typedef enum {
     PLACA_LEER_BYTES,
     PLACA_ESCRIBIR_BYTES,
     PLACA_DESLOCKEAR,
-    
     MARCO,
     DESLOCKEAR_PAGINAS,
     ALLOC,
+
+    // ---- Check 4: Planificador <-> Storage ----
+    STORAGE_GUARDAR_CHECKPOINT = 90,
+    STORAGE_CARGAR_CHECKPOINT,
+    STORAGE_ELIMINAR_CHECKPOINT,
+    STORAGE_OK,
+    STORAGE_ERROR,
 } op_code;
 
 typedef struct {
@@ -92,11 +98,11 @@ void buffer_leer_bytes(t_buffer* buffer, void* destino, uint32_t tamanio);
 uint32_t buffer_leer_uint32(t_buffer* buffer);
 char* buffer_leer_string(t_buffer* buffer);
 
-// PAQUETES PLACA (Helpers genéricos y declarativos)
 void buffer_deserializar_un_uint32(t_buffer* buffer, uint32_t* a);
 void buffer_deserializar_dos_uint32(t_buffer* buffer, uint32_t* a, uint32_t* b);
 void buffer_deserializar_tres_uint32(t_buffer* buffer, uint32_t* a, uint32_t* b, uint32_t* c);
 
+// PAQUETES PLACA (Helpers genéricos y declarativos)
 void buffer_deserializar_crear_job(t_buffer* buffer, uint32_t* jid, char** nombre_archivo);
 void buffer_deserializar_obtener_instruccion(t_buffer* buffer, uint32_t* jid, uint32_t* pc);
 void buffer_deserializar_finalizar_job(t_buffer* buffer, uint32_t* jid);
@@ -106,6 +112,9 @@ void buffer_deserializar_free(t_buffer* buffer, uint32_t* jid, uint32_t* dir_log
 void buffer_deserializar_pagina(t_buffer* buffer, uint32_t* jid, uint32_t* nro_pagina);
 void buffer_deserializar_leer_bytes(t_buffer* buffer, uint32_t* jid, uint32_t* dir_fisica, uint32_t* tamanio);
 void buffer_deserializar_escribir_bytes(t_buffer* buffer, uint32_t* jid, uint32_t* dir_fisica, uint32_t* tamanio, void** datos);
+
+// PAQUETES STORAGE (Helpers genéricos y declarativos)
+void buffer_deserializar_guardar_checkpoint(t_buffer* buffer, char** nombre, uint32_t* tamanio, void** datos);
 
 // ---- Check 3: contexto de ejecución y rangos de memoria ----
 
