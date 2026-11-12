@@ -44,6 +44,13 @@ int offload_reservar_slot(void){
         if (!slots[i]){
             slots[i] = true;
             pos = i * tamanio_pagina;   // byte donde arranca el slot i
+            if (archivo_offload != NULL) {
+                void* ceros = calloc(1, tamanio_pagina);
+                fseek(archivo_offload, pos, SEEK_SET);
+                fwrite(ceros, 1, tamanio_pagina, archivo_offload);
+                fflush(archivo_offload);
+                free(ceros);
+            }
             break;
         }
     }

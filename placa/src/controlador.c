@@ -15,11 +15,11 @@ static void atender_crear_job(t_buffer* buffer, t_procesar_conexion_args* arg){
     uint32_t jid = 0;
     char* nombre_archivo = NULL;
 
-    log_info(arg->logger, "## [DEBUG-PLACA] Entró a PLACA_CREAR_JOB, codigo=PLACA_CREAR_JOB");
+    log_debug(arg->logger, "## [DEBUG-PLACA] Entró a PLACA_CREAR_JOB, codigo=PLACA_CREAR_JOB");
 
     buffer_deserializar_crear_job(buffer, &jid, &nombre_archivo);
 
-    log_info(arg->logger, "## [DEBUG-PLACA] JID=%u archivo=%s", jid, nombre_archivo);
+    log_debug(arg->logger, "## [DEBUG-PLACA] JID=%u archivo=%s", jid, nombre_archivo);
 
     bool ok = crear_job(jid, nombre_archivo, arg->path_instrucciones);
     free(nombre_archivo);
@@ -116,8 +116,8 @@ static void atender_cargar_pagina(t_buffer* buffer, t_procesar_conexion_args* ar
     responder_codigo(arg->fd_cliente, PLACA_OK);
 }
 
-static void atender_deslockear_pagina(t_buffer* buffer, t_procesar_conexion_args* arg){
-    uint32_t jid ;
+static void atender_deslockear_pagina(t_buffer* buffer, t_procesar_conexion_args* arg, op_code codigo){
+    uint32_t jid;
       
     buffer_deserializar_deslockear(buffer, &jid);
 
@@ -125,8 +125,10 @@ static void atender_deslockear_pagina(t_buffer* buffer, t_procesar_conexion_args
 
     memoria_datos_deslockear_paginas(jid);
 
-    responder_codigo(arg->fd_cliente, PLACA_OK);
-
+    // El Planificador espera respuesta (pedir_a_placa), mientras que el Core envía DESLOCKEAR_PAGINAS sin esperar respuesta
+    if (arg->modulo_conectado == HANDSHAKE_PLANIFICADOR || codigo == PLACA_DESLOCKEAR) {
+        responder_codigo(arg->fd_cliente, PLACA_OK);
+    }
 }
 static void atender_leer_memoria(t_buffer* buffer, t_procesar_conexion_args* arg){
   uint32_t jid, dir_fisica, tamanio;
@@ -217,7 +219,7 @@ void procesar_operacion(t_paquete* paquete, t_procesar_conexion_args* args){
 
         case PLACA_DESLOCKEAR:
         case DESLOCKEAR_PAGINAS:
-            atender_deslockear_pagina(paquete->buffer, args);
+            atender_deslockear_pagina(paquete->buffer, args, paquete->codigo_operacion);
             break;
 
         case LEER_MEMORIA:
@@ -237,7 +239,7 @@ void procesar_operacion(t_paquete* paquete, t_procesar_conexion_args* args){
             break;
 
         default: 
-            log_info(args->logger, "## [DEBUG-PLACA] op_code no manejado: %d", paquete->codigo_operacion);
+            log_debug(args->logger, "## [DEBUG-PLACA] op_code no manejado: %d", paquete->codigo_operacion);
             break;       
         }  
 }

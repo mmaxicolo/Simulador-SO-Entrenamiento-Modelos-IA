@@ -18,6 +18,7 @@ void * atender_cliente(void* arg){
 
     // PROTOCOLO DE CONEXION
     op_code modulo_conectado = recibir_handshake(args->fd_cliente);
+    args->modulo_conectado = modulo_conectado;
     log_info(args->logger, "## Módulo: %s", nombre_modulo(modulo_conectado));
     
     // INTERACCION CLIENTE

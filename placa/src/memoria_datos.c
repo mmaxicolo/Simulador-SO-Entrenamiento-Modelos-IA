@@ -358,11 +358,15 @@ void memoria_datos_free(uint32_t jid, int direccion_logica){
     int pagina_inicio = direccion_logica_a_pagina(direccion_logica);
     pthread_mutex_lock(&mutex_memoria);
     t_tabla_job* tabla = obtener_tabla_job(jid);
+    if (tabla == NULL || pagina_inicio < 0 || pagina_inicio >= tabla->cantidad) {
+        pthread_mutex_unlock(&mutex_memoria);
+        return;
+    }
     int tamanio = tabla->paginas[pagina_inicio].tamanio_alloc;
     int cantidad_paginas = tabla->paginas[pagina_inicio].cant_paginas_alloc;
     
-    for(int i = pagina_inicio; i < pagina_inicio + cantidad_paginas; i++) {
-    liberar_pagina(&tabla->paginas[i]);
+    for(int i = pagina_inicio; i < pagina_inicio + cantidad_paginas && i < tabla->cantidad; i++) {
+        liberar_pagina(&tabla->paginas[i]);
     }
 
     log_info(logger_placa, "## JID: %u - Liberación - Dirección Lógica: %d - Tamaño: %d", jid, direccion_logica, tamanio);
@@ -379,6 +383,10 @@ int memoria_datos_obtener_marco(uint32_t jid, int nro_pagina){
     pthread_mutex_lock(&mutex_memoria);
 
     t_tabla_job* tabla = obtener_tabla_job(jid);
+    if (tabla == NULL || nro_pagina < 0 || nro_pagina >= tabla->cantidad || !tabla->paginas[nro_pagina].asignada) {
+        pthread_mutex_unlock(&mutex_memoria);
+        return -1;
+    }
     t_pagina* pagina = &tabla->paginas[nro_pagina];
 
     int marco;
