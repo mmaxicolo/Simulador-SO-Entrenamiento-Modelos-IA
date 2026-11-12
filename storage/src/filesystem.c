@@ -308,3 +308,271 @@ void fs_cmd_ls(void) {
 
     pthread_mutex_unlock(&mutex_fs);
 }
+
+
+// // // // Helpers internos para Directorio y FAT // // // //
+
+
+//Busca un Checkpoint por nombre en el directorio. Si lo encuentra, devuelve true y completa el bloque, el offset dentro del bloque y la copia de la entrada.
+static bool buscar_entrada_directorio(const char* nombre, uint32_t* out_bloque, uint32_t* out_offset, t_entrada_directorio* out_entrada) {
+    uint32_t entradas_por_bloque = tam_bloque / sizeof(t_entrada_directorio);
+    void* buffer_bloque = malloc(tam_bloque);
+
+    for (uint32_t b = 0; b < bloques_directorio; b++) {
+        uint32_t nro_bloque = bloque_inicio_dir + b;
+        leer_bloque(nro_bloque, buffer_bloque);
+
+        for (uint32_t e = 0; e < entradas_por_bloque; e++) {
+            uint32_t offset = e * sizeof(t_entrada_directorio);
+            t_entrada_directorio* entrada = (t_entrada_directorio*)((char*)buffer_bloque + offset);
+
+            if (entrada->estado == 1 && strncmp(entrada->nombre, nombre, 23) == 0) {
+                if (out_bloque) *out_bloque = nro_bloque;
+                if (out_offset) *out_offset = offset;
+                if (out_entrada) memcpy(out_entrada, entrada, sizeof(t_entrada_directorio));
+                free(buffer_bloque);
+                return true;
+            }
+        }
+    }
+
+    free(buffer_bloque);
+    return false;
+}
+
+//Busca la primera entrada libre (estado == 0) en el directorio.
+static bool buscar_entrada_libre_directorio(uint32_t* out_bloque, uint32_t* out_offset) {
+    uint32_t entradas_por_bloque = tam_bloque / sizeof(t_entrada_directorio);
+    void* buffer_bloque = malloc(tam_bloque);
+
+    for (uint32_t b = 0; b < bloques_directorio; b++) {
+        uint32_t nro_bloque = bloque_inicio_dir + b;
+        leer_bloque(nro_bloque, buffer_bloque);
+
+        for (uint32_t e = 0; e < entradas_por_bloque; e++) {
+            uint32_t offset = e * sizeof(t_entrada_directorio);
+            t_entrada_directorio* entrada = (t_entrada_directorio*)((char*)buffer_bloque + offset);
+
+            if (entrada->estado == 0) {
+                *out_bloque = nro_bloque;
+                *out_offset = offset;
+                free(buffer_bloque);
+                return true;
+            }
+        }
+    }
+
+    free(buffer_bloque);
+    return false;
+}
+
+//Cuenta cuántos bloques libres hay actualmente en la tabla FAT.
+static uint32_t contar_bloques_libres(void) {
+    uint32_t libres = 0;
+    for (uint32_t i = bloque_inicio_datos; i < cant_bloques; i++) {
+        if (tabla_fat[i] == FAT_FREE) {
+            libres++;
+        }
+    }
+    return libres;
+}
+
+//Recorre la cadena de bloques de un archivo en la tabla FAT y los marca como libres.
+static void liberar_cadena_fat(uint32_t primer_bloque) {
+    uint32_t actual = primer_bloque;
+
+    while (actual >= bloque_inicio_datos && actual < cant_bloques) {
+        uint32_t siguiente = tabla_fat[actual] & FAT_MASK;
+        tabla_fat[actual] = FAT_FREE;
+        log_info(fs_logger, "## Acceso FAT - Entrada: %u - Valor: 0x%X", actual, FAT_FREE);
+
+        if (siguiente == FAT_EOF || siguiente == FAT_FREE || siguiente == FAT_RESERVED) {
+            break;
+        }
+        actual = siguiente;
+    }
+}
+
+bool fs_eliminar_checkpoint(const char* nombre) {
+    pthread_mutex_lock(&mutex_fs);
+
+    if (!archivo_volumen) {
+        printf("Error: File System no inicializado.\n");
+        pthread_mutex_unlock(&mutex_fs);
+        return false;
+    }
+
+    uint32_t nro_bloque_dir = 0;
+    uint32_t offset_dir = 0;
+    t_entrada_directorio entrada;
+
+    if (!buscar_entrada_directorio(nombre, &nro_bloque_dir, &offset_dir, &entrada)) {
+        pthread_mutex_unlock(&mutex_fs);
+        return false;
+    }
+
+    // 1. Liberar todos los bloques de la cadena en la FAT y sincronizar a disco
+    if (entrada.tamanio > 0) {
+        liberar_cadena_fat(entrada.primer_bloque);
+        sincronizar_fat();
+    }
+
+    // 2. Marcar la entrada de directorio como libre (estado = 0) y reescribir el bloque
+    void* buffer_bloque = malloc(tam_bloque);
+    leer_bloque(nro_bloque_dir, buffer_bloque);
+    memset((char*)buffer_bloque + offset_dir, 0, sizeof(t_entrada_directorio));
+    escribir_bloque(nro_bloque_dir, buffer_bloque);
+    free(buffer_bloque);
+
+    pthread_mutex_unlock(&mutex_fs);
+    return true;
+}
+
+bool fs_guardar_checkpoint(const char* nombre, const void* datos, uint32_t tamanio) {
+    pthread_mutex_lock(&mutex_fs);
+
+    if (!archivo_volumen) {
+        printf("Error: File System no inicializado.\n");
+        pthread_mutex_unlock(&mutex_fs);
+        return false;
+    }
+
+    uint32_t nro_bloque_dir = 0;
+    uint32_t offset_dir = 0;
+    t_entrada_directorio entrada_existente;
+    bool ya_existe = buscar_entrada_directorio(nombre, &nro_bloque_dir, &offset_dir, &entrada_existente);
+
+    if (!ya_existe && !buscar_entrada_libre_directorio(&nro_bloque_dir, &offset_dir)) {
+        log_error(fs_logger, "## ERROR - Directorio lleno al intentar guardar: %s", nombre);
+        pthread_mutex_unlock(&mutex_fs);
+        return false;
+    }
+
+    // Calcular bloques necesarios y verificar espacio (contando los que liberaría si ya existe)
+    uint32_t bloques_necesarios = (tamanio == 0) ? 0 : (tamanio + tam_bloque - 1) / tam_bloque;
+    uint32_t bloques_actuales = (ya_existe && entrada_existente.tamanio > 0)
+                                    ? (entrada_existente.tamanio + tam_bloque - 1) / tam_bloque
+                                    : 0;
+
+    if (contar_bloques_libres() + bloques_actuales < bloques_necesarios) {
+        log_error(fs_logger, "## ERROR - Falta de espacio en FAT al intentar guardar: %s", nombre);
+        pthread_mutex_unlock(&mutex_fs);
+        return false;
+    }
+
+    // Si ya existía, liberar su cadena anterior antes de asignar los nuevos bloques
+    if (ya_existe && entrada_existente.tamanio > 0) {
+        liberar_cadena_fat(entrada_existente.primer_bloque);
+    }
+
+    uint32_t primer_bloque = 0;
+
+    if (bloques_necesarios > 0) {
+        uint32_t* bloques_asignados = malloc(bloques_necesarios * sizeof(uint32_t));
+        uint32_t asignados = 0;
+
+        for (uint32_t i = bloque_inicio_datos; i < cant_bloques && asignados < bloques_necesarios; i++) {
+            if (tabla_fat[i] == FAT_FREE) {
+                bloques_asignados[asignados++] = i;
+            }
+        }
+
+        primer_bloque = bloques_asignados[0];
+
+        // Encadenar los bloques en la FAT y escribir los datos en disco
+        void* buffer_dato = malloc(tam_bloque);
+        for (uint32_t i = 0; i < bloques_necesarios; i++) {
+            uint32_t bloque_actual = bloques_asignados[i];
+            uint32_t valor_fat = (i == bloques_necesarios - 1) ? FAT_EOF : bloques_asignados[i + 1];
+
+            tabla_fat[bloque_actual] = valor_fat;
+            log_info(fs_logger, "## Acceso FAT - Entrada: %u - Valor: 0x%X", bloque_actual, valor_fat);
+
+            // Copiar la porción correspondiente de datos (rellenando con 0 si sobra espacio)
+            memset(buffer_dato, 0, tam_bloque);
+            uint32_t bytes_restantes = tamanio - (i * tam_bloque);
+            uint32_t bytes_a_copiar = (bytes_restantes < tam_bloque) ? bytes_restantes : tam_bloque;
+            memcpy(buffer_dato, (const char*)datos + (i * tam_bloque), bytes_a_copiar);
+
+            escribir_bloque(bloque_actual, buffer_dato);
+            log_info(fs_logger, "## Acceso Bloque - Checkpoint: %s - Bloque: %u", nombre, bloque_actual);
+        }
+
+        free(buffer_dato);
+        free(bloques_asignados);
+    }
+
+    // Sincronizar la FAT actualizada al disco
+    sincronizar_fat();
+
+    // Actualizar la entrada en el bloque del directorio
+    t_entrada_directorio nueva_entrada;
+    memset(&nueva_entrada, 0, sizeof(t_entrada_directorio));
+    nueva_entrada.estado = 1;
+    strncpy(nueva_entrada.nombre, nombre, sizeof(nueva_entrada.nombre) - 1);
+    nueva_entrada.tamanio = tamanio;
+    nueva_entrada.primer_bloque = primer_bloque;
+
+    void* buffer_dir = malloc(tam_bloque);
+    leer_bloque(nro_bloque_dir, buffer_dir);
+    memcpy((char*)buffer_dir + offset_dir, &nueva_entrada, sizeof(t_entrada_directorio));
+    escribir_bloque(nro_bloque_dir, buffer_dir);
+    free(buffer_dir);
+
+    pthread_mutex_unlock(&mutex_fs);
+    return true;
+}
+
+bool fs_leer_checkpoint(const char* nombre, uint32_t cant_bytes, void** out_datos, uint32_t* out_leidos) {
+    pthread_mutex_lock(&mutex_fs);
+
+    if (!archivo_volumen) {
+        printf("Error: File System no inicializado.\n");
+        pthread_mutex_unlock(&mutex_fs);
+        return false;
+    }
+
+    t_entrada_directorio entrada;
+    if (!buscar_entrada_directorio(nombre, NULL, NULL, &entrada)) {
+        pthread_mutex_unlock(&mutex_fs);
+        return false;
+    }
+
+    uint32_t bytes_objetivo = (cant_bytes < entrada.tamanio) ? cant_bytes : entrada.tamanio;
+    if (bytes_objetivo == 0) {
+        *out_datos = NULL;
+        *out_leidos = 0;
+        pthread_mutex_unlock(&mutex_fs);
+        return true;
+    }
+
+    uint8_t* resultado = malloc(bytes_objetivo);
+    void* buffer_bloque = malloc(tam_bloque);
+    uint32_t leidos = 0;
+    uint32_t actual = entrada.primer_bloque;
+
+    while (leidos < bytes_objetivo && actual >= bloque_inicio_datos && actual < cant_bloques) {
+        leer_bloque(actual, buffer_bloque);
+        log_info(fs_logger, "## Acceso Bloque - Checkpoint: %s - Bloque: %u", nombre, actual);
+
+        uint32_t faltan = bytes_objetivo - leidos;
+        uint32_t a_copiar = (faltan < tam_bloque) ? faltan : tam_bloque;
+        memcpy(resultado + leidos, buffer_bloque, a_copiar);
+        leidos += a_copiar;
+
+        uint32_t siguiente = tabla_fat[actual] & FAT_MASK;
+        log_info(fs_logger, "## Acceso FAT - Entrada: %u - Valor: 0x%X", actual, siguiente);
+
+        if (siguiente == FAT_EOF || siguiente == FAT_FREE || siguiente == FAT_RESERVED) {
+            break;
+        }
+        actual = siguiente;
+    }
+
+    free(buffer_bloque);
+    *out_datos = resultado;
+    *out_leidos = leidos;
+
+    pthread_mutex_unlock(&mutex_fs);
+    return true;
+}
