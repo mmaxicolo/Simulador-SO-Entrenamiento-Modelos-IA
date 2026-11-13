@@ -121,11 +121,7 @@ bool fs_init(t_config* config, t_log* logger) {
     mkdir(path_storage, 0777);
 
     // Ruta completa al archivo del volumen
-    if (string_ends_with(path_storage, "/")) {
-        path_archivo_volumen = string_from_format("%svolumen.dat", path_storage);
-    } else {
-        path_archivo_volumen = string_from_format("%s/volumen.dat", path_storage);
-    }
+    path_archivo_volumen = string_from_format("%svolumen.dat", path_storage);
 
     // Calcular dimensiones de las regiones
     size_t tamanio_fat_bytes = cant_bloques * sizeof(uint32_t);
