@@ -1,4 +1,5 @@
 #include "filesystem.h"
+#include "journal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,7 +9,8 @@
 #include <commons/string.h>
 #include <pthread.h>
 
-// Variables administrativas internas del File System
+// // // // // // // // // // // //   VARIABLES PRIVADAS   // // // // // // // // // // // //
+
 static t_log* fs_logger = NULL;
 static FILE* archivo_volumen = NULL;
 static char* path_archivo_volumen = NULL;
@@ -31,6 +33,9 @@ static uint32_t* tabla_fat = NULL;
 
 // Mutex para sincronizar accesos concurrentes al volumen
 static pthread_mutex_t mutex_fs = PTHREAD_MUTEX_INITIALIZER;
+
+
+// // // // // // // // // // // //   FUNCIONES AUXILIARES (STATIC)   // // // // // // // // // // // //
 
 static void simular_retardo_bloque(void) {
     if (retardo_acceso_bloque > 0) {
@@ -108,6 +113,200 @@ static void fs_formatear(void) {
              cant_bloques - bloque_inicio_datos);
 }
 
+// Busca un Checkpoint por nombre en el directorio. Si lo encuentra, devuelve true y completa el bloque, el offset dentro del bloque y la copia de la entrada.
+static bool buscar_entrada_directorio(const char* nombre, uint32_t* out_bloque, uint32_t* out_offset, t_entrada_directorio* out_entrada) {
+    uint32_t entradas_por_bloque = tam_bloque / sizeof(t_entrada_directorio);
+    void* buffer_bloque = malloc(tam_bloque);
+
+    for (uint32_t b = 0; b < bloques_directorio; b++) {
+        uint32_t nro_bloque = bloque_inicio_directorio + b;
+        leer_bloque(nro_bloque, buffer_bloque);
+
+        for (uint32_t e = 0; e < entradas_por_bloque; e++) {
+            uint32_t offset = e * sizeof(t_entrada_directorio);
+            t_entrada_directorio* entrada = (t_entrada_directorio*)((char*)buffer_bloque + offset);
+
+            if (entrada->estado == 1 && strncmp(entrada->nombre, nombre, 23) == 0) {
+                if (out_bloque) *out_bloque = nro_bloque;
+                if (out_offset) *out_offset = offset;
+                if (out_entrada) memcpy(out_entrada, entrada, sizeof(t_entrada_directorio));
+                free(buffer_bloque);
+                return true;
+            }
+        }
+    }
+
+    free(buffer_bloque);
+    return false;
+}
+
+// Busca la primera entrada libre (estado == 0) en el directorio.
+static bool buscar_entrada_libre_directorio(uint32_t* out_bloque, uint32_t* out_offset) {
+    uint32_t entradas_por_bloque = tam_bloque / sizeof(t_entrada_directorio);
+    void* buffer_bloque = malloc(tam_bloque);
+
+    for (uint32_t b = 0; b < bloques_directorio; b++) {
+        uint32_t nro_bloque = bloque_inicio_directorio + b;
+        leer_bloque(nro_bloque, buffer_bloque);
+
+        for (uint32_t e = 0; e < entradas_por_bloque; e++) {
+            uint32_t offset = e * sizeof(t_entrada_directorio);
+            t_entrada_directorio* entrada = (t_entrada_directorio*)((char*)buffer_bloque + offset);
+
+            if (entrada->estado == 0) {
+                *out_bloque = nro_bloque;
+                *out_offset = offset;
+                free(buffer_bloque);
+                return true;
+            }
+        }
+    }
+
+    free(buffer_bloque);
+    return false;
+}
+
+// Cuenta cuántos bloques libres hay actualmente en la tabla FAT.
+static uint32_t contar_bloques_libres(void) {
+    uint32_t libres = 0;
+    for (uint32_t i = bloque_inicio_datos; i < cant_bloques; i++) {
+        if (tabla_fat[i] == FAT_FREE) {
+            libres++;
+        }
+    }
+    return libres;
+}
+
+// Recorre la cadena de bloques de un archivo en la tabla FAT y los marca como libres.
+static void liberar_cadena_fat(uint32_t primer_bloque) {
+    uint32_t actual = primer_bloque;
+
+    while (actual >= bloque_inicio_datos && actual < cant_bloques) {
+        uint32_t siguiente = tabla_fat[actual] & FAT_MASK;
+        tabla_fat[actual] = FAT_FREE;
+        log_info(fs_logger, "## Acceso FAT - Entrada: %u - Valor: 0x%X", actual, FAT_FREE);
+
+        if (siguiente == FAT_EOF || siguiente == FAT_FREE || siguiente == FAT_RESERVED) {
+            break;
+        }
+        actual = siguiente;
+    }
+}
+
+// // Callbacks usados por journal_recuperar() para re-aplicar asientos inconclusos // //
+
+static void aplicar_fat(uint32_t nro_bloque, uint32_t valor) {
+    if (nro_bloque >= bloque_inicio_datos && nro_bloque < cant_bloques) {
+        tabla_fat[nro_bloque] = valor;
+        log_info(fs_logger, "## Acceso FAT - Entrada: %u - Valor: 0x%X", nro_bloque, valor);
+        sincronizar_fat();
+    }
+}
+
+static void aplicar_write(uint32_t nro_bloque, const void* buffer) {
+    if (nro_bloque >= bloque_inicio_datos && nro_bloque < cant_bloques) {
+        escribir_bloque(nro_bloque, buffer);
+    }
+}
+
+static void aplicar_dir(uint32_t nro_entrada, const char* nombre, uint32_t tamanio, uint32_t primer_bloque, bool libre) {
+    uint32_t entradas_por_bloque = tam_bloque / sizeof(t_entrada_directorio);
+    uint32_t nro_bloque_dir = bloque_inicio_directorio + (nro_entrada / entradas_por_bloque);
+    uint32_t offset_dir = (nro_entrada % entradas_por_bloque) * sizeof(t_entrada_directorio);
+
+    void* buffer_dir = malloc(tam_bloque);
+    leer_bloque(nro_bloque_dir, buffer_dir);
+
+    if (libre) {
+        memset((char*)buffer_dir + offset_dir, 0, sizeof(t_entrada_directorio));
+    } else {
+        t_entrada_directorio nueva_entrada;
+        memset(&nueva_entrada, 0, sizeof(t_entrada_directorio));
+        nueva_entrada.estado = 1;
+        strncpy(nueva_entrada.nombre, nombre, sizeof(nueva_entrada.nombre) - 1);
+        nueva_entrada.tamanio = tamanio;
+        nueva_entrada.primer_bloque = primer_bloque;
+
+        memcpy((char*)buffer_dir + offset_dir, &nueva_entrada, sizeof(t_entrada_directorio));
+    }
+
+    escribir_bloque(nro_bloque_dir, buffer_dir);
+    free(buffer_dir);
+}
+// // ------------------------------------------------------------------------------- // //
+
+static uint32_t calcular_indice_directorio(uint32_t nro_bloque_dir, uint32_t offset_dir) {
+    uint32_t entradas_por_bloque = tam_bloque / sizeof(t_entrada_directorio);
+    uint32_t bloque_relativo = nro_bloque_dir - bloque_inicio_directorio;
+    uint32_t entrada_en_bloque = offset_dir / sizeof(t_entrada_directorio);
+    return (bloque_relativo * entradas_por_bloque) + entrada_en_bloque;
+}
+
+static void armar_bloque_datos(void* buffer_destino, const void* datos, uint32_t tamanio, uint32_t indice_bloque) {
+    memset(buffer_destino, 0, tam_bloque);
+    uint32_t bytes_restantes = tamanio - (indice_bloque * tam_bloque);
+    uint32_t bytes_a_copiar = (bytes_restantes < tam_bloque) ? bytes_restantes : tam_bloque;
+    memcpy(buffer_destino, (const char*)datos + (indice_bloque * tam_bloque), bytes_a_copiar);
+}
+
+// Inicia un asiento en el Journal, registra las modificaciones de una ELIMINACIÓN (OP_DIR y OP_FAT) y hace el COMMIT.
+static uint32_t asentar_eliminacion_en_journal(uint32_t nro_entrada, const t_entrada_directorio* entrada) {
+    uint32_t id = journal_iniciar_asiento();
+
+    // 1. Escribe "OP_DIR: Directorio <nro_entrada> - Entrada Libre" en journal.txt
+    journal_registrar_op_dir(id, nro_entrada, "", 0, 0, true);
+
+    // 2. Escribe "OP_FAT: Entrada 0x... -> Valor 0x00000000" por cada bloque que ocupaba el archivo
+    if (entrada->tamanio > 0) {
+        uint32_t actual = entrada->primer_bloque;
+        while (actual >= bloque_inicio_datos && actual < cant_bloques) {
+            uint32_t siguiente = tabla_fat[actual] & FAT_MASK;
+            journal_registrar_op_fat(id, actual, FAT_FREE);
+
+            if (siguiente == FAT_EOF || siguiente == FAT_FREE || siguiente == FAT_RESERVED) {
+                break;
+            }
+            actual = siguiente;
+        }
+    }
+
+    // 3. Escribe "RECORD_COMMITED <id>"
+    journal_commit(id);
+    return id;
+}
+
+// Inicia un asiento en el Journal, registra las modificaciones de un GUARDADO (OP_DIR, OP_FAT y OP_WRITE) y hace el COMMIT.
+static uint32_t asentar_guardado_en_journal(uint32_t nro_entrada, const char* nombre, uint32_t tamanio, const void* datos, const uint32_t* bloques_asignados, uint32_t bloques_necesarios) {
+    uint32_t id = journal_iniciar_asiento();
+    uint32_t primer_bloque = (bloques_necesarios > 0) ? bloques_asignados[0] : 0;
+
+    // 1. Escribe "OP_DIR: Directorio <nro> - Checkpoint "<nombre>" - Tamaño <tam> - Bloque Inicial 0x..."
+    journal_registrar_op_dir(id, nro_entrada, nombre, tamanio, primer_bloque, false);
+
+    // 2. Escribe "OP_FAT: Entrada 0x... -> Valor 0x..." por cada bloque asignado
+    for (uint32_t i = 0; i < bloques_necesarios; i++) {
+        uint32_t valor_fat = (i == bloques_necesarios - 1) ? FAT_EOF : bloques_asignados[i + 1];
+        journal_registrar_op_fat(id, bloques_asignados[i], valor_fat);
+    }
+
+    // 3. Escribe "OP_WRITE: Bloque 0x... - Contenido: <hexa>" por cada bloque de datos
+    if (bloques_necesarios > 0) {
+        void* buffer_dato = malloc(tam_bloque);
+        for (uint32_t i = 0; i < bloques_necesarios; i++) {
+            armar_bloque_datos(buffer_dato, datos, tamanio, i);
+            journal_registrar_op_write(id, bloques_asignados[i], buffer_dato, tam_bloque);
+        }
+        free(buffer_dato);
+    }
+
+    // 4. Escribe "RECORD_COMMITED <id>"
+    journal_commit(id);
+    return id;
+}
+
+
+// // // // // // // // // // // //   FUNCIONES PÚBLICAS (INTERFAZ)   // // // // // // // // // // // //
+
 bool fs_init(t_config* config, t_log* logger) {
     fs_logger = logger;
 
@@ -116,6 +315,7 @@ bool fs_init(t_config* config, t_log* logger) {
     tam_bloque = config_get_int_value(config, "TAM_BLOQUE");
     bloques_directorio = config_get_int_value(config, "BLOQUES_DIRECTORIO");
     retardo_acceso_bloque = config_get_int_value(config, "RETARDO_ACCESO_BLOQUE");
+    int retardo_commit = config_get_int_value(config, "RETARDO_COMMIT");
 
     // Crear carpeta PATH_STORAGE si no existe
     mkdir(path_storage, 0777);
@@ -156,6 +356,7 @@ bool fs_init(t_config* config, t_log* logger) {
         }
 
         fs_formatear();
+        journal_init(path_storage, retardo_commit, logger);
     } else {
         // Abrir archivo existente
         archivo_volumen = fopen(path_archivo_volumen, "rb+");
@@ -175,6 +376,7 @@ bool fs_init(t_config* config, t_log* logger) {
         if (memcmp(sb.magic, FAT_MAGIC, FAT_MAGIC_LEN) != 0) {
             log_error(fs_logger, "Volumen corrupto o desconocido (Magic inválido). Re-formateando...");
             fs_formatear();
+            journal_init(path_storage, retardo_commit, logger);
         } else {
             log_info(fs_logger, "Volumen montado correctamente: %s (Bloques: %u, Tam: %u)", FAT_MAGIC, sb.cant_bloques, sb.tam_bloque);
 
@@ -185,6 +387,11 @@ bool fs_init(t_config* config, t_log* logger) {
             }
             memcpy(tabla_fat, buffer_fat, cant_bloques * sizeof(uint32_t));
             free(buffer_fat);
+
+            // Inicializar Journal y recuperar asientos inconclusos sobre el volumen montado
+            if (journal_init(path_storage, retardo_commit, logger)) {
+                journal_recuperar(aplicar_dir, aplicar_fat, aplicar_write, tam_bloque);
+            }
         }
     }
 
@@ -204,6 +411,7 @@ void fs_destroy(void) {
         free(path_archivo_volumen);
         path_archivo_volumen = NULL;
     }
+    journal_destroy();
 }
 
 void fs_cmd_info(void) {
@@ -305,90 +513,6 @@ void fs_cmd_ls(void) {
     pthread_mutex_unlock(&mutex_fs);
 }
 
-
-// // // // Helpers internos para Directorio y FAT // // // //
-
-
-//Busca un Checkpoint por nombre en el directorio. Si lo encuentra, devuelve true y completa el bloque, el offset dentro del bloque y la copia de la entrada.
-static bool buscar_entrada_directorio(const char* nombre, uint32_t* out_bloque, uint32_t* out_offset, t_entrada_directorio* out_entrada) {
-    uint32_t entradas_por_bloque = tam_bloque / sizeof(t_entrada_directorio);
-    void* buffer_bloque = malloc(tam_bloque);
-
-    for (uint32_t b = 0; b < bloques_directorio; b++) {
-        uint32_t nro_bloque = bloque_inicio_directorio + b;
-        leer_bloque(nro_bloque, buffer_bloque);
-
-        for (uint32_t e = 0; e < entradas_por_bloque; e++) {
-            uint32_t offset = e * sizeof(t_entrada_directorio);
-            t_entrada_directorio* entrada = (t_entrada_directorio*)((char*)buffer_bloque + offset);
-
-            if (entrada->estado == 1 && strncmp(entrada->nombre, nombre, 23) == 0) {
-                if (out_bloque) *out_bloque = nro_bloque;
-                if (out_offset) *out_offset = offset;
-                if (out_entrada) memcpy(out_entrada, entrada, sizeof(t_entrada_directorio));
-                free(buffer_bloque);
-                return true;
-            }
-        }
-    }
-
-    free(buffer_bloque);
-    return false;
-}
-
-//Busca la primera entrada libre (estado == 0) en el directorio.
-static bool buscar_entrada_libre_directorio(uint32_t* out_bloque, uint32_t* out_offset) {
-    uint32_t entradas_por_bloque = tam_bloque / sizeof(t_entrada_directorio);
-    void* buffer_bloque = malloc(tam_bloque);
-
-    for (uint32_t b = 0; b < bloques_directorio; b++) {
-        uint32_t nro_bloque = bloque_inicio_directorio + b;
-        leer_bloque(nro_bloque, buffer_bloque);
-
-        for (uint32_t e = 0; e < entradas_por_bloque; e++) {
-            uint32_t offset = e * sizeof(t_entrada_directorio);
-            t_entrada_directorio* entrada = (t_entrada_directorio*)((char*)buffer_bloque + offset);
-
-            if (entrada->estado == 0) {
-                *out_bloque = nro_bloque;
-                *out_offset = offset;
-                free(buffer_bloque);
-                return true;
-            }
-        }
-    }
-
-    free(buffer_bloque);
-    return false;
-}
-
-//Cuenta cuántos bloques libres hay actualmente en la tabla FAT.
-static uint32_t contar_bloques_libres(void) {
-    uint32_t libres = 0;
-    for (uint32_t i = bloque_inicio_datos; i < cant_bloques; i++) {
-        if (tabla_fat[i] == FAT_FREE) {
-            libres++;
-        }
-    }
-    return libres;
-}
-
-//Recorre la cadena de bloques de un archivo en la tabla FAT y los marca como libres.
-static void liberar_cadena_fat(uint32_t primer_bloque) {
-    uint32_t actual = primer_bloque;
-
-    while (actual >= bloque_inicio_datos && actual < cant_bloques) {
-        uint32_t siguiente = tabla_fat[actual] & FAT_MASK;
-        tabla_fat[actual] = FAT_FREE;
-        log_info(fs_logger, "## Acceso FAT - Entrada: %u - Valor: 0x%X", actual, FAT_FREE);
-
-        if (siguiente == FAT_EOF || siguiente == FAT_FREE || siguiente == FAT_RESERVED) {
-            break;
-        }
-        actual = siguiente;
-    }
-}
-
 bool fs_eliminar_checkpoint(const char* nombre, uint32_t* out_tamanio) {
     pthread_mutex_lock(&mutex_fs);
 
@@ -411,18 +535,25 @@ bool fs_eliminar_checkpoint(const char* nombre, uint32_t* out_tamanio) {
         *out_tamanio = entrada.tamanio;
     }
 
-    // 1. Liberar todos los bloques de la cadena en la FAT y sincronizar a disco
+    // Paso 1 (Journal): Iniciar asiento, registrar operaciones y hacer COMMIT
+    uint32_t nro_entrada = calcular_indice_directorio(nro_bloque_dir, offset_dir);
+    uint32_t id_asiento = asentar_eliminacion_en_journal(nro_entrada, &entrada);
+
+    // Paso 2 (Filesystem): Liberar todos los bloques de la cadena en la FAT y sincronizar a disco
     if (entrada.tamanio > 0) {
         liberar_cadena_fat(entrada.primer_bloque);
         sincronizar_fat();
     }
 
-    // 2. Marcar la entrada de directorio como libre (estado = 0) y reescribir el bloque
+    // Marcar la entrada de directorio como libre (estado = 0) y reescribir el bloque
     void* buffer_bloque = malloc(tam_bloque);
     leer_bloque(nro_bloque_dir, buffer_bloque);
     memset((char*)buffer_bloque + offset_dir, 0, sizeof(t_entrada_directorio));
     escribir_bloque(nro_bloque_dir, buffer_bloque);
     free(buffer_bloque);
+
+    // Paso 3 (Journal): Marcar el asiento como APPLIED
+    journal_applied(id_asiento);
 
     pthread_mutex_unlock(&mutex_fs);
     return true;
@@ -466,9 +597,10 @@ bool fs_guardar_checkpoint(const char* nombre, const void* datos, uint32_t taman
     }
 
     uint32_t primer_bloque = 0;
+    uint32_t* bloques_asignados = NULL;
 
     if (bloques_necesarios > 0) {
-        uint32_t* bloques_asignados = malloc(bloques_necesarios * sizeof(uint32_t));
+        bloques_asignados = malloc(bloques_necesarios * sizeof(uint32_t));
         uint32_t asignados = 0;
 
         for (uint32_t i = bloque_inicio_datos; i < cant_bloques && asignados < bloques_necesarios; i++) {
@@ -476,10 +608,15 @@ bool fs_guardar_checkpoint(const char* nombre, const void* datos, uint32_t taman
                 bloques_asignados[asignados++] = i;
             }
         }
-
         primer_bloque = bloques_asignados[0];
+    }
 
-        // Encadenar los bloques en la FAT y escribir los datos en disco
+    // Paso 1 (Journal): Iniciar asiento, registrar operaciones y hacer COMMIT antes de escribir en el volumen
+    uint32_t nro_entrada = calcular_indice_directorio(nro_bloque_dir, offset_dir);
+    uint32_t id_asiento = asentar_guardado_en_journal(nro_entrada, nombre, tamanio, datos, bloques_asignados, bloques_necesarios);
+
+    // Paso 2 (Filesystem): Encadenar los bloques en la FAT y escribir los datos en disco
+    if (bloques_necesarios > 0) {
         void* buffer_dato = malloc(tam_bloque);
         for (uint32_t i = 0; i < bloques_necesarios; i++) {
             uint32_t bloque_actual = bloques_asignados[i];
@@ -488,12 +625,7 @@ bool fs_guardar_checkpoint(const char* nombre, const void* datos, uint32_t taman
             tabla_fat[bloque_actual] = valor_fat;
             log_info(fs_logger, "## Acceso FAT - Entrada: %u - Valor: 0x%X", bloque_actual, valor_fat);
 
-            // Copiar la porción correspondiente de datos (rellenando con 0 si sobra espacio)
-            memset(buffer_dato, 0, tam_bloque);
-            uint32_t bytes_restantes = tamanio - (i * tam_bloque);
-            uint32_t bytes_a_copiar = (bytes_restantes < tam_bloque) ? bytes_restantes : tam_bloque;
-            memcpy(buffer_dato, (const char*)datos + (i * tam_bloque), bytes_a_copiar);
-
+            armar_bloque_datos(buffer_dato, datos, tamanio, i);
             escribir_bloque(bloque_actual, buffer_dato);
             log_info(fs_logger, "## Acceso Bloque - Checkpoint: %s - Bloque: %u", nombre, bloque_actual);
         }
@@ -518,6 +650,9 @@ bool fs_guardar_checkpoint(const char* nombre, const void* datos, uint32_t taman
     memcpy((char*)buffer_dir + offset_dir, &nueva_entrada, sizeof(t_entrada_directorio));
     escribir_bloque(nro_bloque_dir, buffer_dir);
     free(buffer_dir);
+
+    // Paso 3 (Journal): Marcar el asiento como APPLIED
+    journal_applied(id_asiento);
 
     pthread_mutex_unlock(&mutex_fs);
     return true;
