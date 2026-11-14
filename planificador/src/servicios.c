@@ -38,6 +38,11 @@ static void destruir_peticion(t_peticion_servicio* peticion) {
 
 // ---- Loader (LOAD_BATCH): archivo de PATH_DATOS -> memoria del Job ----
 static bool atender_loader(t_peticion_servicio* pet) {
+    if (path_datos == NULL) {
+        log_error(logger, "## (%d) - Loader: PATH_DATOS no está configurado", pet->job->jid);
+        return false;
+    }
+
     char* path = string_from_format("%s/%s", path_datos, pet->nombre_archivo);
     FILE* archivo = fopen(path, "rb");
     if (archivo == NULL) {
@@ -46,7 +51,7 @@ static bool atender_loader(t_peticion_servicio* pet) {
         return false;
     }
 
-    void* datos = calloc(1, pet->tamanio);   // si el archivo es más corto, el resto queda en 0
+    void* datos = calloc(1, pet->tamanio);
     size_t leidos = fread(datos, 1, pet->tamanio, archivo);
     fclose(archivo);
     if (leidos < pet->tamanio) {
@@ -87,6 +92,12 @@ static bool atender_logger(t_peticion_servicio* pet) {
         return false;
     }
 
+    if (path_reportes == NULL) {
+        log_error(logger, "## (%d) - Logger: PATH_REPORTES no está configurado", pet->job->jid);
+        free(datos);
+        return false;
+    }
+
     char* hex = malloc(pet->tamanio * 2 + 1);
     for (uint32_t i = 0; i < pet->tamanio; i++) {
         sprintf(hex + i * 2, "%02X", datos[i]);
@@ -100,6 +111,7 @@ static bool atender_logger(t_peticion_servicio* pet) {
         free(hex);
         return false;
     }
+
     char* linea = string_from_format("## (%d) - %s\n", pet->job->jid, hex);
     txt_write_in_file(reportes, linea);
     txt_close_file(reportes);

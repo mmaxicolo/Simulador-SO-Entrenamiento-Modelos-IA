@@ -38,6 +38,7 @@ pthread_mutex_t mutex_admision = PTHREAD_MUTEX_INITIALIZER;
 
 t_list *cores_libres;
 pthread_mutex_t mutex_cores_libres = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t mutex_despacho = PTHREAD_MUTEX_INITIALIZER;
 
 // ---- Planificador: quantum (RR) y fd de Placa ----
 int quantum = 0;
@@ -118,9 +119,12 @@ void *atender_cliente(void *arg)
 
         if (paquete->codigo_operacion == MENSAJE)
         {
-            char *mensaje = buffer_leer_string(paquete->buffer);
-            log_info(logger, "## Mensaje recibido: %s", mensaje);
-            free(mensaje);
+char *mensaje = buffer_leer_string(paquete->buffer);
+if (mensaje != NULL)
+{
+    log_info(logger, "## Mensaje recibido: %s", mensaje);
+    free(mensaje);
+}
         }
         else
         {
@@ -429,7 +433,6 @@ static void *rutina_timer_quantum(void *arg)
         restante -= chunk;
     }
 
-    // chequeo final: si lo desactivaron mientras dormía, no mando
     pthread_mutex_lock(&t->m);
     bool sigue_activo = t->activo;
     pthread_mutex_unlock(&t->m);
@@ -439,8 +442,6 @@ static void *rutina_timer_quantum(void *arg)
         return NULL;
     }
 
-    // Construyo un paquete "vacío" (buffer size 0) y mando el op_code solo.
-    // Esto es exactamente lo que enviar_paquete/protocol.c soporta en la línea 71-90.
     t_paquete *p = crear_paquete(INTERRRUPCION_QUANTUM);
     bool ok = enviar_paquete(fd, p);
     destruir_paquete(p);
@@ -448,7 +449,6 @@ static void *rutina_timer_quantum(void *arg)
     if (!ok)
     {
         log_warning(logger, "## No se pudo enviar la interrupcion de quantum al JID %d", t->jid);
-        liberar_timer(t);
         liberar_timer(t);
         return NULL;
     }
@@ -615,13 +615,15 @@ bool despachar_job(t_job *job, int fd_core)
 
 void intentar_despachar(void)
 {
+    pthread_mutex_lock(&mutex_despacho);
+
     while (1)
     {
         pthread_mutex_lock(&mutex_cores_libres);
         if (list_is_empty(cores_libres))
         {
             pthread_mutex_unlock(&mutex_cores_libres);
-            return;
+            break;
         }
         int *fd_core = list_remove(cores_libres, 0);
         pthread_mutex_unlock(&mutex_cores_libres);
@@ -643,7 +645,7 @@ void intentar_despachar(void)
             pthread_mutex_lock(&mutex_cores_libres);
             list_add(cores_libres, fd_core);
             pthread_mutex_unlock(&mutex_cores_libres);
-            return;
+            break;
         }
 
         job->fd_core_asignado = *fd_core;
@@ -667,10 +669,13 @@ void intentar_despachar(void)
         }
         free(fd_core);
     }
+
+    pthread_mutex_unlock(&mutex_despacho);
 }
 
 t_job *crear_job(char *path_pseudocodigo)
 {
+
     t_job *job = malloc(sizeof(t_job));
 
     pthread_mutex_lock(&mutex_proximo_jid);
@@ -686,6 +691,7 @@ t_job *crear_job(char *path_pseudocodigo)
     job->cantidad_page_faults = 0;
     job->cantidad_transiciones_ready_exec = 0;
     job->tamano_max_memoria = 0;
+    job->memoria_actual = 0;
     memset(&job->timestamp_admision, 0, sizeof(job->timestamp_admision));
     gettimeofday(&job->timestamp_new, NULL);
 
@@ -804,16 +810,14 @@ static void atender_page_fault(int socket_core, t_paquete *paquete)
     t_contexto_ejecucion contexto;
     memset(&contexto, 0, sizeof(contexto));
 
-    // El Core manda el contexto con y sin el JID adelante (ver el Core
-    // main.c:159 y main.c:354). El helper decide por el tamaño del buffer.
-    bool tiene_jid = buffer_deserializar_contexto_tolerante(paquete->buffer, &contexto);
-    if (!tiene_jid)
-    {
-        log_error(logger, "## PAGE_FAULT con formato de contexto desconocido");
-        return;
-    }
+uint32_t nro_pagina = 0;
+bool tiene_jid = false;
 
-    uint32_t nro_pagina = buffer_leer_uint32(paquete->buffer);
+if (!buffer_deserializar_page_fault(paquete->buffer, &contexto, &nro_pagina, &tiene_jid, sizeof(uint32_t) + sizeof(t_contexto_ejecucion))) {
+    log_error(logger, "## PAGE_FAULT con formato de contexto desconocido");
+    return;
+}
+
 
     t_job *job = obtener_job_del_paquete(socket_core, contexto.JID, tiene_jid);
     if (job == NULL)
@@ -860,10 +864,10 @@ static void atender_alloc(int socket_core, t_paquete *paquete)
     uint32_t jid = buffer_leer_uint32(paquete->buffer);
     uint32_t tamanio = buffer_leer_uint32(paquete->buffer);
 
-    t_job *job = buscar_job_por_jid((int)jid);
+    t_job *job = obtener_job_del_paquete(socket_core, jid, true);
     if (job == NULL)
     {
-        log_warning(logger, "## ALLOC de JID %d desconocido", jid);
+        log_warning(logger, "## ALLOC de JID %d desconocido o Core no asignado", jid);
         return;
     }
 
@@ -907,10 +911,12 @@ static void atender_alloc(int socket_core, t_paquete *paquete)
         return;
     }
 
-    if (tamanio > job->tamano_max_memoria)
-    {
-        job->tamano_max_memoria = tamanio;
-    }
+job->memoria_actual += tamanio;
+
+if (job->memoria_actual > job->tamano_max_memoria)
+{
+    job->tamano_max_memoria = job->memoria_actual;
+}
 }
 
 static void atender_free(int socket_core, t_paquete *paquete)
@@ -918,10 +924,10 @@ static void atender_free(int socket_core, t_paquete *paquete)
     uint32_t jid = buffer_leer_uint32(paquete->buffer);
     uint32_t dir_logica = buffer_leer_uint32(paquete->buffer);
 
-    t_job *job = buscar_job_por_jid((int)jid);
+    t_job *job = obtener_job_del_paquete(socket_core, jid, true);
     if (job == NULL)
     {
-        log_warning(logger, "## FREE de JID %d desconocido", jid);
+        log_warning(logger, "## FREE de JID %d desconocido o Core no asignado", jid);
         return;
     }
 
@@ -934,16 +940,53 @@ static void atender_free(int socket_core, t_paquete *paquete)
     t_paquete *resp = pedir_a_placa(p);
     destruir_paquete(p);
 
-    if (resp == NULL || resp->codigo_operacion != PLACA_OK)
+    if (resp == NULL)
+    {
+        log_error(logger, "## (%d) - La Placa no respondió al liberar la memoria", jid);
+        destruir_paquete(resp);
+        return;
+    }
+
+    if (resp->codigo_operacion != PLACA_OK)
     {
         log_error(logger, "## (%d) - La Placa no pudo liberar la memoria", jid);
+        destruir_paquete(resp);
+        return;
     }
+
+    if (resp->buffer->tamanio < sizeof(uint32_t))
+    {
+        log_error(logger, "## (%d) - La Placa devolvió una respuesta inválida al liberar la memoria",
+                  jid);
+        destruir_paquete(resp);
+        return;
+    }
+
+    uint32_t tamanio_liberado = buffer_leer_uint32(resp->buffer);
+
+    if (tamanio_liberado <= job->memoria_actual)
+    {
+        job->memoria_actual -= tamanio_liberado;
+    }
+    else
+    {
+        job->memoria_actual = 0;
+    }
+
     destruir_paquete(resp);
 }
 
 static void atender_syscall_de_servicio(int socket_core, t_paquete *paquete, t_tipo_servicio tipo, const char *nombre_syscall)
 {
     uint32_t jid = buffer_leer_uint32(paquete->buffer);
+
+    t_job *job = obtener_job_del_paquete(socket_core, jid, true);
+    if (job == NULL)
+    {
+        log_warning(logger, "## %s de JID %d desconocido o Core no asignado",
+                    nombre_syscall, jid);
+        return;
+    }
 
     t_contexto_ejecucion contexto;
     memset(&contexto, 0, sizeof(contexto));
@@ -953,45 +996,41 @@ static void atender_syscall_de_servicio(int socket_core, t_paquete *paquete, t_t
     if (tipo == SERVICIO_LOADER)
     {
         nombre_archivo = buffer_leer_string(paquete->buffer);
-    }
-    t_list* bloques = buffer_deserializar_bloques(paquete->buffer);
-    uint32_t tamanio = 0;
-    for (int i = 0; i < list_size(bloques); i++) {
-        t_bloque_memoria* b = list_get(bloques, i);
-        tamanio += b->tamanio;
+        if (nombre_archivo == NULL)
+        {
+            log_error(logger, "## LOAD_BATCH con nombre de archivo inválido");
+            return;
+        }
     }
 
-    t_job *job = obtener_job_del_paquete(socket_core, jid, true);
-    if (job == NULL)
+    t_list *bloques = buffer_deserializar_bloques(paquete->buffer);
+    uint32_t tamanio = 0;
+    for (int i = 0; i < list_size(bloques); i++)
     {
-        free(nombre_archivo);
-        list_destroy_and_destroy_elements(bloques, free);
-        return;
+        t_bloque_memoria *bloque = list_get(bloques, i);
+        tamanio += bloque->tamanio;
     }
 
     job->contexto = contexto;
     log_syscall(job, nombre_syscall);
     job->cantidad_syscalls++;
 
-    // El rango se pasa al servicio en el tipo del contrato de servicios.
     t_list *direcciones = convertir_rango_a_direcciones(bloques);
     list_destroy_and_destroy_elements(bloques, free);
 
     detener_timer_quantum(job->jid);
     job->fd_core_asignado = -1;
 
-    // Primero bloquear, después encolar
     bloquear_job(job, MOTIVO_SYSCALL_BLOQUEANTE);
 
     t_peticion_servicio *peticion = malloc(sizeof(t_peticion_servicio));
     peticion->job = job;
     peticion->tipo = tipo;
-    peticion->nombre_archivo = nombre_archivo; // pasa a ser del servicio
+    peticion->nombre_archivo = nombre_archivo;
     peticion->tamanio = tamanio;
-    peticion->direcciones = direcciones; // pasa a ser del servicio
+    peticion->direcciones = direcciones;
     encolar_en_servicio(peticion);
 
-    // El Core quedó libre: puede ejecutar otro Job.
     registrar_core_libre(socket_core);
     intentar_despachar();
 }
@@ -1001,18 +1040,20 @@ static void atender_checkpoint(int socket_core, t_paquete *paquete,
 {
     uint32_t jid = buffer_leer_uint32(paquete->buffer);
 
-    t_contexto_ejecucion contexto;
-    memset(&contexto, 0, sizeof(contexto));
-    bool tiene_jid = true;
+    t_job *job = obtener_job_del_paquete(socket_core, jid, true);
+    if (job == NULL)
+    {
+        log_warning(logger, "## %s de JID %d desconocido o Core no asignado",
+                    nombre_syscall, jid);
+        return;
+    }
 
     if (codigo == SYSCALL_DELETE_CHECKPOINT)
     {
-        // Solo el nombre del checkpoint.
         char *nombre = buffer_leer_string(paquete->buffer);
-        t_job *job = obtener_job_del_paquete(socket_core, jid, true);
-        if (job == NULL)
+        if (nombre == NULL)
         {
-            free(nombre);
+            log_error(logger, "## DELETE_CHECKPOINT sin nombre válido");
             return;
         }
 
@@ -1022,7 +1063,6 @@ static void atender_checkpoint(int socket_core, t_paquete *paquete,
         bloquear_job(job, MOTIVO_SYSCALL_BLOQUEANTE);
         free(nombre);
 
-        // El Storage es un stub en el Check 3.
         log_info(logger, "## (%d) - DELETE_CHECKPOINT delegado al Storage", job->jid);
 
         desbloquear_job(job);
@@ -1031,18 +1071,19 @@ static void atender_checkpoint(int socket_core, t_paquete *paquete,
         return;
     }
 
+    t_contexto_ejecucion contexto;
+    memset(&contexto, 0, sizeof(contexto));
     buffer_deserializar_contexto_job(paquete->buffer, &contexto);
-    char *nombre = buffer_leer_string(paquete->buffer);
-    uint32_t tamanio = buffer_leer_uint32(paquete->buffer);
-    t_list *bloques = buffer_deserializar_bloques(paquete->buffer);
 
-    t_job *job = obtener_job_del_paquete(socket_core, jid, tiene_jid);
-    if (job == NULL)
+    char *nombre = buffer_leer_string(paquete->buffer);
+    if (nombre == NULL)
     {
-        free(nombre);
-        list_destroy_and_destroy_elements(bloques, free);
+        log_error(logger, "## %s sin nombre válido", nombre_syscall);
         return;
     }
+
+    uint32_t tamanio = buffer_leer_uint32(paquete->buffer);
+    t_list *bloques = buffer_deserializar_bloques(paquete->buffer);
 
     job->contexto = contexto;
     log_syscall(job, nombre_syscall);
@@ -1052,14 +1093,10 @@ static void atender_checkpoint(int socket_core, t_paquete *paquete,
 
     bloquear_job(job, MOTIVO_SYSCALL_BLOQUEANTE);
 
-    // Se le manda el pedido al Storage. En el Check 3 no persiste todavia,
-    // asi que se avisa con un log y se sigue.
     log_info(logger, "## (%d) - %s delegado al Storage: %s (%u bytes)",
              job->jid, nombre_syscall, nombre, tamanio);
     free(nombre);
 
-    // Las páginas del Job estaban lockeadas: hay que deslockearlas antes
-    // de pasarlo a READY.
     deslockear_paginas_job(job->jid);
 
     desbloquear_job(job);
@@ -1119,24 +1156,34 @@ static void manejar_paquete_del_core(int socket_core, t_paquete *paquete)
         return;
     }
 
-    case SYSCALL_INIT_JOB:
+case SYSCALL_INIT_JOB:
+{
+    char *path = buffer_leer_string(paquete->buffer);
+    if (path == NULL)
     {
-        char *path = buffer_leer_string(paquete->buffer);
-        uint32_t jid_solicitante = buffer_leer_uint32(paquete->buffer);
-        log_info(logger, "## (%d) - Solicitó syscall: INIT_JOB", jid_solicitante);
-        t_job *job_solicitante = buscar_job_por_jid((int)jid_solicitante);
-        if (job_solicitante != NULL)
-            job_solicitante->cantidad_syscalls++;
-        t_job *nuevo = crear_job(path);
-        free(path);
-
-        t_paquete *resp = crear_paquete(SYSCALL_INIT_JOB);
-        agregar_uint32_a_paquete(resp, (uint32_t)nuevo->jid);
-        agregar_a_paquete(resp, &nuevo->contexto, sizeof(t_contexto_ejecucion));
-        enviar_paquete(socket_core, resp);
-        destruir_paquete(resp);
+        log_error(logger, "## INIT_JOB sin path válido");
         return;
     }
+
+    uint32_t jid_solicitante = buffer_leer_uint32(paquete->buffer);
+    log_info(logger, "## (%d) - Solicitó syscall: INIT_JOB", jid_solicitante);
+
+    t_job *job_solicitante = buscar_job_por_jid((int)jid_solicitante);
+    if (job_solicitante != NULL)
+    {
+        job_solicitante->cantidad_syscalls++;
+    }
+
+    t_job *nuevo = crear_job(path);
+    free(path);
+
+    t_paquete *resp = crear_paquete(SYSCALL_INIT_JOB);
+    agregar_uint32_a_paquete(resp, (uint32_t)nuevo->jid);
+    agregar_a_paquete(resp, &nuevo->contexto, sizeof(t_contexto_ejecucion));
+    enviar_paquete(socket_core, resp);
+    destruir_paquete(resp);
+    return;
+}
 
     case SYSCALL_EXIT:
     {

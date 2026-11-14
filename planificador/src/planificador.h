@@ -46,6 +46,7 @@ typedef struct {
     uint32_t cantidad_page_faults;
     uint32_t cantidad_transiciones_ready_exec;
     uint32_t tamano_max_memoria;
+    uint32_t memoria_actual;
     uint32_t nro_pagina_fault; 
 
 } t_job;
