@@ -9,10 +9,10 @@
 #include <instrucciones.h>
 #include <utils/contexto_ejecucion.h>
 
-typedef struct {
-    uint32_t dir_fisica;
-    uint32_t tamanio;
-} t_bloque_memoria;
+// typedef struct {
+//     uint32_t dir_fisica;
+//    uint32_t tamanio;
+// } t_bloque_memoria;
 
 // Contexto de ejecución que viaja entre Planificador y Core
 typedef struct {
@@ -77,7 +77,7 @@ t_list* traducir_rango_memoria(int fd_placa, int fd_planificador, t_contexto_job
         destruir_paquete(respuesta);
 
         t_bloque_memoria* bloque = malloc(sizeof(t_bloque_memoria));
-        bloque->dir_fisica = (marco * tamanio_pagina) + desplazamiento;
+        bloque->direccion_fisica = (marco * tamanio_pagina) + desplazamiento;
         bloque->tamanio = bytes_en_esta_pagina;
         list_add(bloques, bloque); 
 

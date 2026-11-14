@@ -327,7 +327,7 @@ int main(int argc, char* argv[]) {
 
                     for (int i = 0; i < list_size(bloques); i++) {
                         t_bloque_memoria* b = list_get(bloques, i);
-                        agregar_uint32_a_paquete(paquete, b->dir_fisica);
+                        agregar_uint32_a_paquete(paquete, b->direccion_fisica);
                         agregar_uint32_a_paquete(paquete, b->tamanio);
                     }
                 
@@ -392,7 +392,7 @@ int main(int argc, char* argv[]) {
 
                     for (int i = 0; i < list_size(bloques); i++) {
                         t_bloque_memoria* b = list_get(bloques, i);
-                        agregar_uint32_a_paquete(paquete, b->dir_fisica);
+                        agregar_uint32_a_paquete(paquete, b->direccion_fisica);
                         agregar_uint32_a_paquete(paquete, b->tamanio);
                     }
                 
@@ -432,7 +432,7 @@ int main(int argc, char* argv[]) {
 
                     for (int i = 0; i < list_size(bloques); i++) {
                         t_bloque_memoria* b = list_get(bloques, i);
-                        agregar_uint32_a_paquete(paquete, b->dir_fisica);
+                        agregar_uint32_a_paquete(paquete, b->direccion_fisica);
                         agregar_uint32_a_paquete(paquete, b->tamanio);
                     }
                     

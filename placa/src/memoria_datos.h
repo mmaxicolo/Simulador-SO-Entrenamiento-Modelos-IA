@@ -57,4 +57,8 @@ void memoria_datos_deslockear_paginas(uint32_t jid);
 
 void memoria_datos_cargar_pagina(uint32_t jid, uint32_t nro_pagina);
 
+// Comandos de consola local
+void memoria_datos_cmd_info(void);
+void memoria_datos_cmd_tls(void);
+
 #endif

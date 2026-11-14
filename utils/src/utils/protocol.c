@@ -151,18 +151,100 @@ char* buffer_leer_string(t_buffer* buffer) {
     return string;
 }
 
-// Helpers específicos de protocolo para Placa
+// Helpers base para no repetir lectura de uint32_t
+void buffer_deserializar_un_uint32(t_buffer* buffer, uint32_t* a){
+    *a = buffer_leer_uint32(buffer);
+}
+void buffer_deserializar_dos_uint32(t_buffer* buffer, uint32_t* a, uint32_t* b){
+    *a = buffer_leer_uint32(buffer);
+    *b = buffer_leer_uint32(buffer);
+}
+void buffer_deserializar_tres_uint32(t_buffer* buffer, uint32_t* a, uint32_t* b, uint32_t* c){
+    *a = buffer_leer_uint32(buffer);
+    *b = buffer_leer_uint32(buffer);
+    *c = buffer_leer_uint32(buffer);
+}
+
+// Helpers específicos y declarativos de protocolo para Placa
 void buffer_deserializar_crear_job(t_buffer* buffer, uint32_t* jid, char** nombre_archivo){
     *jid = buffer_leer_uint32(buffer);
     *nombre_archivo = buffer_leer_string(buffer);
 }
 void buffer_deserializar_obtener_instruccion(t_buffer* buffer, uint32_t* jid, uint32_t* pc){
-    *jid = buffer_leer_uint32(buffer);
-    *pc = buffer_leer_uint32(buffer);
+    buffer_deserializar_dos_uint32(buffer, jid, pc);
 }
 void buffer_deserializar_finalizar_job(t_buffer* buffer, uint32_t* jid){
-    *jid = buffer_leer_uint32(buffer);
+    buffer_deserializar_un_uint32(buffer, jid);
 }
+void buffer_deserializar_deslockear(t_buffer* buffer, uint32_t* jid){
+    buffer_deserializar_un_uint32(buffer, jid);
+}
+void buffer_deserializar_alloc(t_buffer* buffer, uint32_t* jid, uint32_t* tamanio){
+    buffer_deserializar_dos_uint32(buffer, jid, tamanio);
+}
+void buffer_deserializar_free(t_buffer* buffer, uint32_t* jid, uint32_t* dir_logica){
+    buffer_deserializar_dos_uint32(buffer, jid, dir_logica);
+}
+void buffer_deserializar_pagina(t_buffer* buffer, uint32_t* jid, uint32_t* nro_pagina){
+    buffer_deserializar_dos_uint32(buffer, jid, nro_pagina);
+}
+void buffer_deserializar_leer_bytes(t_buffer* buffer, uint32_t* jid, uint32_t* dir_fisica, uint32_t* tamanio){
+    buffer_deserializar_tres_uint32(buffer, jid, dir_fisica, tamanio);
+}
+void buffer_deserializar_escribir_bytes(t_buffer* buffer, uint32_t* jid, uint32_t* dir_fisica, uint32_t* tamanio, void** datos){
+    buffer_deserializar_tres_uint32(buffer, jid, dir_fisica, tamanio);
+    *datos = malloc(*tamanio);
+    buffer_leer_bytes(buffer, *datos, *tamanio);
+}
+
+// ---- Check 3: contexto de ejecución y rangos de memoria ----
+
+// Formato t_contexto_job: { JID, t_contexto_ejecucion registros }
+void buffer_deserializar_contexto_job(t_buffer* buffer, t_contexto_ejecucion* contexto) {
+    uint32_t jid = buffer_leer_uint32(buffer);
+    buffer_leer_bytes(buffer, contexto, sizeof(t_contexto_ejecucion));
+    contexto->JID = jid;
+}
+
+// Formato t_contexto_ejecucion: solo los registros
+void buffer_deserializar_contexto_ejecucion(t_buffer* buffer, t_contexto_ejecucion* contexto) {
+    buffer_leer_bytes(buffer, contexto, sizeof(t_contexto_ejecucion));
+}
+
+// Detecta el formato por el tamaño del buffer.
+//60 bytes -> el Core mandó solo los registros (t_contexto_ejecucion)
+// 64 bytes -> el Core mandó JID + registros (t_contexto_job)
+bool buffer_deserializar_contexto_tolerante(t_buffer* buffer, t_contexto_ejecucion* contexto) {
+    uint32_t tamanio_contexto = sizeof(t_contexto_ejecucion);
+
+    if (buffer->tamanio == tamanio_contexto + sizeof(uint32_t)) {
+        // Con JID adelante
+        buffer_deserializar_contexto_job(buffer, contexto);
+        return true;
+    }
+
+    if (buffer->tamanio == tamanio_contexto) {
+        // Solo los registros
+        buffer_deserializar_contexto_ejecucion(buffer, contexto);
+        return true;
+    }
+
+    return false;
+}
+
+// Lista de pares [DireccionFisica; Tamaño]
+t_list* buffer_deserializar_bloques(t_buffer* buffer) {
+    t_list* bloques = list_create();
+    uint32_t cantidad = buffer_leer_uint32(buffer);
+    for (uint32_t i = 0; i < cantidad; i++) {
+        t_bloque_memoria* bloque = malloc(sizeof(t_bloque_memoria));
+        bloque->direccion_fisica = buffer_leer_uint32(buffer);
+        bloque->tamanio = buffer_leer_uint32(buffer);
+        list_add(bloques, bloque);
+    }
+    return bloques;
+}
+
 
 void responder_codigo(int socket_cliente, op_code codigo){
     t_paquete* respuesta = crear_paquete(codigo);
@@ -172,6 +254,18 @@ void responder_codigo(int socket_cliente, op_code codigo){
 void responder_instruccion(int socket_cliente, const char* instruccion){
     t_paquete* respuesta = crear_paquete(PLACA_OK);
     agregar_string_a_paquete(respuesta, (char*)instruccion);
+    enviar_paquete(socket_cliente, respuesta);
+    destruir_paquete(respuesta);
+}
+void responder_uint32(int socket_cliente, op_code codigo, uint32_t valor){
+    t_paquete* respuesta = crear_paquete(codigo);
+    agregar_uint32_a_paquete(respuesta, valor);
+    enviar_paquete(socket_cliente, respuesta);
+    destruir_paquete(respuesta);
+}
+void responder_bytes(int socket_cliente, void* datos, uint32_t tamanio){
+    t_paquete* respuesta = crear_paquete(PLACA_OK);
+    agregar_a_paquete(respuesta, datos, tamanio);
     enviar_paquete(socket_cliente, respuesta);
     destruir_paquete(respuesta);
 }

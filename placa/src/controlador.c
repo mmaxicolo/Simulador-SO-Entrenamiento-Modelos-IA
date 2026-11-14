@@ -61,6 +61,126 @@ static void atender_mensaje(t_buffer* buffer, t_procesar_conexion_args* arg){
     free(mensaje);
 }
 
+static void atender_alloc(t_buffer* buffer, t_procesar_conexion_args* arg){
+    uint32_t jid, tamanio;
+    buffer_deserializar_alloc(buffer, &jid, &tamanio);
+
+    usleep(arg->retardo_memoria * 1000);
+
+    int dir_logica = memoria_datos_alloc(jid, (int)tamanio);
+
+    bool ok = dir_logica >= 0;
+
+    responder_uint32(arg->fd_cliente, ok ? PLACA_OK : PLACA_ERROR, (uint32_t) dir_logica);
+}
+
+static void atender_free(t_buffer* buffer, t_procesar_conexion_args* arg){
+    uint32_t jid, dir_logica;
+    buffer_deserializar_free(buffer, &jid, &dir_logica);
+
+    usleep(arg->retardo_memoria * 1000);
+
+    memoria_datos_free(jid, (int)dir_logica);
+
+    responder_codigo(arg->fd_cliente, PLACA_OK);
+}
+
+static void atender_solicitar_marco(t_buffer* buffer, t_procesar_conexion_args* arg){
+    uint32_t jid, nro_pagina;
+    buffer_deserializar_pagina(buffer, &jid, &nro_pagina);
+
+    usleep(arg->retardo_memoria * 1000);
+
+    int marco = memoria_datos_obtener_marco(jid, nro_pagina);
+
+    if (marco == -1)
+        responder_codigo(arg->fd_cliente, PAGE_FAULT);
+    else
+        responder_uint32(arg->fd_cliente, MARCO, (uint32_t) marco);
+}
+
+
+
+
+
+
+
+static void atender_cargar_pagina(t_buffer* buffer, t_procesar_conexion_args* arg){
+    uint32_t jid, nro_pagina;
+    buffer_deserializar_pagina(buffer, &jid, &nro_pagina);
+
+    usleep(arg->retardo_memoria * 1000);
+
+    memoria_datos_cargar_pagina(jid, (int)nro_pagina);
+
+    responder_codigo(arg->fd_cliente, PLACA_OK);
+}
+
+static void atender_deslockear_pagina(t_buffer* buffer, t_procesar_conexion_args* arg){
+    uint32_t jid ;
+      
+    buffer_deserializar_deslockear(buffer, &jid);
+
+    usleep(arg->retardo_memoria * 1000);
+
+    memoria_datos_deslockear_paginas(jid);
+
+    responder_codigo(arg->fd_cliente, PLACA_OK);
+
+}
+static void atender_leer_memoria(t_buffer* buffer, t_procesar_conexion_args* arg){
+  uint32_t jid, dir_fisica, tamanio;
+
+    buffer_deserializar_leer_bytes(buffer, &jid, &dir_fisica, &tamanio);
+
+    usleep(arg->retardo_memoria * 1000);
+
+
+    void* datos = malloc(tamanio);
+    memoria_datos_leer(jid, dir_fisica, tamanio, datos);
+
+    responder_bytes(arg->fd_cliente, datos, tamanio);
+
+    free(datos);
+
+}
+static void atender_escribir_memoria(t_buffer* buffer, t_procesar_conexion_args* arg){
+        uint32_t jid, dir_fisica, tamanio;
+        void* datos;
+
+        buffer_deserializar_escribir_bytes(buffer,&jid,&dir_fisica,&tamanio,&datos);
+
+        usleep(arg->retardo_memoria * 1000);
+        
+        memoria_datos_escribir(jid,dir_fisica,tamanio,datos);
+
+        responder_codigo(arg->fd_cliente,PLACA_OK);
+
+        free(datos);
+    }
+
+static void atender_leer_memoria_core(t_buffer* buffer, t_procesar_conexion_args* arg){
+    uint32_t jid, dir_fisica;
+    buffer_deserializar_dos_uint32(buffer, &jid, &dir_fisica);
+
+    uint32_t valor = 0;
+    usleep(arg->retardo_memoria * 1000);
+    memoria_datos_leer(jid, dir_fisica, sizeof(uint32_t), &valor);
+
+    responder_uint32(arg->fd_cliente, PLACA_OK, valor);
+}
+
+static void atender_escribir_memoria_core(t_buffer* buffer, t_procesar_conexion_args* arg){
+    uint32_t jid, dir_fisica, valor;
+    buffer_deserializar_tres_uint32(buffer, &jid, &dir_fisica, &valor);
+
+    usleep(arg->retardo_memoria * 1000);
+    memoria_datos_escribir(jid, dir_fisica, sizeof(uint32_t), &valor);
+
+    responder_codigo(arg->fd_cliente, PLACA_OK);
+}
+
+
 void procesar_operacion(t_paquete* paquete, t_procesar_conexion_args* args){
     switch (paquete->codigo_operacion)  {
         case PLACA_CREAR_JOB:
@@ -77,6 +197,43 @@ void procesar_operacion(t_paquete* paquete, t_procesar_conexion_args* args){
 
         case MENSAJE:
             atender_mensaje(paquete->buffer, args);
+            break;
+        
+        case PLACA_ALLOC:
+            atender_alloc(paquete->buffer, args);
+            break;
+
+        case PLACA_FREE:
+            atender_free(paquete->buffer, args);
+            break;
+
+        case SOLICITA_MARCO:
+            atender_solicitar_marco(paquete->buffer, args);
+            break;
+
+        case PLACA_CARGAR_PAGINA:
+            atender_cargar_pagina(paquete->buffer, args);
+            break;
+
+        case PLACA_DESLOCKEAR:
+        case DESLOCKEAR_PAGINAS:
+            atender_deslockear_pagina(paquete->buffer, args);
+            break;
+
+        case LEER_MEMORIA:
+            atender_leer_memoria_core(paquete->buffer, args);
+            break;
+
+        case ESCRIBIR_MEMORIA:
+            atender_escribir_memoria_core(paquete->buffer, args);
+            break;
+
+        case PLACA_LEER_BYTES:
+            atender_leer_memoria(paquete->buffer, args);
+            break;
+
+        case PLACA_ESCRIBIR_BYTES:
+            atender_escribir_memoria(paquete->buffer, args);
             break;
 
         default: 
