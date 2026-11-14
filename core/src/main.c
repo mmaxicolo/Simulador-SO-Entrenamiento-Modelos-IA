@@ -290,14 +290,15 @@ int main(int argc, char* argv[]) {
                     if (respuesta == NULL) {
                         log_error(logger, "Error al recibir respuesta de ALLOC del Planificador");
                         job_en_ejecucion = false;
+                        free(contexto);
                         break;
                     }
-                    
+
                     uint32_t dir_logica = buffer_leer_uint32(respuesta->buffer);
                     destruir_paquete(respuesta);
 
                     if(registro != NULL) *registro = dir_logica;
-                    break;}
+                break;}
 
                 case INS_LOAD_BATCH:{
                     char* nombre_archivo = decodificada->parametros[1];
@@ -312,72 +313,9 @@ int main(int argc, char* argv[]) {
                     uint32_t dir_logica = *registro_Base;
                     uint32_t tamanio = *registro_A_Leer;
 
-                    t_list* bloques = list_create();
+                    t_list* bloques = traducir_rango_memoria(fd_placa, fd_planificador, contexto, dir_logica, tamanio, tamanio_pagina, logger);
 
-                    while (tamanio > 0) {
-                        uint32_t nro_pagina = dir_logica / tamanio_pagina;
-                        uint32_t desplazamiento = dir_logica % tamanio_pagina;
-
-                        // Cuántos bytes caben en la página actual antes del límite
-                        uint32_t bytes_en_esta_pagina = tamanio_pagina - desplazamiento;
-                        if (bytes_en_esta_pagina > tamanio) {
-                            bytes_en_esta_pagina = tamanio;
-                        }
-                    
-                        // 1. Pedir marco a la Placa (la página quedará lockeada si está presente)
-                        t_paquete* paquete = crear_paquete(SOLICITA_MARCO);
-                        agregar_uint32_a_paquete(paquete, contexto->JID);
-                        agregar_uint32_a_paquete(paquete, nro_pagina);
-                        enviar_paquete(fd_placa, paquete);
-                        destruir_paquete(paquete);
-                    
-                        t_paquete* respuesta = recibir_paquete(fd_placa);
-                        if (respuesta == NULL) {
-                            log_error(logger, "Error de comunicación con la Placa en traducción de rango");
-                            list_destroy_and_destroy_elements(bloques, free);
-                            return 0;
-                        }
-                    
-                        // 2. Si ocurre Page Fault en cualquiera de las páginas del rango
-                        if (respuesta->codigo_operacion == PAGE_FAULT) {
-                            destruir_paquete(respuesta);
-                            log_info(logger, "## JID: %u - Page Fault - Página: %u", contexto->JID, nro_pagina);
-                        
-                            // Deslockear páginas que se hayan llegado a lockear en este intento
-                            t_paquete* deslock = crear_paquete(DESLOCKEAR_PAGINAS);
-                            agregar_uint32_a_paquete(deslock, contexto->JID);
-                            enviar_paquete(fd_placa, deslock);
-                            destruir_paquete(deslock);
-                        
-                            // Notificar Page Fault al Planificador (sin tocar el PC)
-                            t_paquete* paquete_pf = crear_paquete(PAGE_FAULT);
-                            agregar_a_paquete(paquete_pf, contexto, sizeof(t_contexto_job));
-                            agregar_uint32_a_paquete(paquete_pf, nro_pagina);
-                            enviar_paquete(fd_planificador, paquete_pf);
-                            destruir_paquete(paquete_pf);
-                        
-                            list_destroy_and_destroy_elements(bloques, free);
-                            return 0;
-                        }
-                    
-                        // 3. Página presente: calcular dirección física
-                        uint32_t marco = buffer_leer_uint32(respuesta->buffer);
-                        destruir_paquete(respuesta);
-                    
-                        t_bloque_memoria* bloque = malloc(sizeof(t_bloque_memoria));
-                        bloque->dir_fisica = (marco * tamanio_pagina) + desplazamiento;
-                        bloque->tamanio = bytes_en_esta_pagina;
-                        list_add(bloques, bloque);
-                    
-                        // Avanzar a la siguiente página o fragmento
-                        dir_logica += bytes_en_esta_pagina;
-                        tamanio -= bytes_en_esta_pagina;
-                    }
-
-                    if (bloques == NULL) {
-                        job_en_ejecucion = false;
-                        break; // No incrementa PC y sale del Job
-                    }
+                    if (bloques == NULL) {job_en_ejecucion = false;free(contexto); break;} // Si hubo Page Fault, traducir_rango_memoria ya notificó al Planificador y deslockeó
 
                     contexto->registros.PC++;
 
@@ -388,7 +326,9 @@ int main(int argc, char* argv[]) {
                     agregar_uint32_a_paquete(paquete, list_size(bloques));
 
                     for (int i = 0; i < list_size(bloques); i++) {
-                        agregar_a_paquete(paquete,list_get(bloques,i),sizeof(t_bloque_memoria));
+                        t_bloque_memoria* b = list_get(bloques, i);
+                        agregar_uint32_a_paquete(paquete, b->dir_fisica);
+                        agregar_uint32_a_paquete(paquete, b->tamanio);
                     }
                 
                     enviar_paquete(fd_planificador, paquete);
@@ -400,6 +340,126 @@ int main(int argc, char* argv[]) {
                     job_en_ejecucion = false;
                     free(contexto);
 
+                break;}
+
+                case INS_FREE:{
+                    uint32_t* registro  = obtener_puntero_registro(contexto, decodificada->parametros[1]);
+
+                    if (registro == NULL) {
+                        log_error(logger, "Error: Registro inválido en FREE");
+                        break;
+                    }
+
+                    t_paquete* paquete = crear_paquete(SYSCALL_FREE);
+                    agregar_uint32_a_paquete(paquete, contexto->JID);
+                    agregar_uint32_a_paquete(paquete, *registro);
+                    enviar_paquete(fd_planificador, paquete);
+                    destruir_paquete(paquete);
+
+                    t_paquete* respuesta = recibir_paquete(fd_planificador);
+                    if (respuesta == NULL) {
+                        log_error(logger, "Error al recibir respuesta de FREE del Planificador");
+                        job_en_ejecucion = false;
+                        free(contexto);
+                        break;
+                    }
+                    destruir_paquete(respuesta);
+
+                break;}
+
+                case INS_LABEL:
+                case INS_REPORT:{
+                    uint32_t* dir_log_label = obtener_puntero_registro(contexto, decodificada->parametros[1]);
+                    uint32_t* tamanio_label = obtener_puntero_registro(contexto, decodificada->parametros[2]);
+
+                    if (dir_log_label == NULL || tamanio_label == NULL) {
+                        log_error(logger, "Error: Parámetros inválidos en LABEL");
+                        break;
+                    }
+
+                    t_list* bloques = traducir_rango_memoria(fd_placa, fd_planificador, contexto, *dir_log_label, *tamanio_label, tamanio_pagina, logger);
+
+                    if (bloques == NULL) {job_en_ejecucion = false;free(contexto); break;} // Si hubo Page Fault, traducir_rango_memoria ya notificó al Planificador y deslockeó    
+
+                    contexto->registros.PC++;
+
+                    op_code codigo = (decodificada->tipo == INS_LABEL) ? SYSCALL_LABEL: SYSCALL_REPORT;
+
+                    t_paquete* paquete = crear_paquete(codigo);
+                    agregar_uint32_a_paquete(paquete, contexto->JID);
+                    agregar_a_paquete(paquete, contexto, sizeof(t_contexto_job));
+                    agregar_uint32_a_paquete(paquete, list_size(bloques));
+
+                    for (int i = 0; i < list_size(bloques); i++) {
+                        t_bloque_memoria* b = list_get(bloques, i);
+                        agregar_uint32_a_paquete(paquete, b->dir_fisica);
+                        agregar_uint32_a_paquete(paquete, b->tamanio);
+                    }
+                
+                    enviar_paquete(fd_planificador, paquete);
+                    destruir_paquete(paquete);
+                
+                    list_destroy_and_destroy_elements(bloques, free);
+                    // Desalojo del Core: el Job pasa a BLOCKED en el Planificador
+                    job_en_ejecucion = false;
+                    free(contexto);
+                break;}
+
+                case INS_SAVE_CHECKPOINT:
+                case INS_LOAD_CHECKPOINT:{
+                    char* check             = decodificada->parametros[1];
+                    uint32_t* dir_log_check = obtener_puntero_registro(contexto, decodificada->parametros[2]);
+                    uint32_t* tamanio_check = obtener_puntero_registro(contexto, decodificada->parametros[3]);
+
+                    if (dir_log_check == NULL || tamanio_check == NULL) {
+                        log_error(logger, "Error: Registros inválidos en Checkpoint");
+                        break;
+                    }
+
+                    t_list* bloques = traducir_rango_memoria(fd_placa, fd_planificador, contexto, *dir_log_check, *tamanio_check, tamanio_pagina, logger);
+                    
+                    if (bloques == NULL) {job_en_ejecucion = false;   break;} // Si hubo Page Fault, traducir_rango_memoria ya notificó al Planificador y deslockeó
+
+                    contexto->registros.PC++; //Incrementa el PC aca porque es bloqueante
+
+                    op_code codigo = (decodificada->tipo == INS_SAVE_CHECKPOINT) ? SYSCALL_SAVE_CHECKPOINT : SYSCALL_LOAD_CHECKPOINT;
+
+                    t_paquete* paquete = crear_paquete(codigo);
+                    agregar_uint32_a_paquete(paquete, contexto->JID);
+                    agregar_a_paquete(paquete, contexto, sizeof(t_contexto_job));
+                    agregar_string_a_paquete(paquete, check);
+                    agregar_uint32_a_paquete(paquete, list_size(bloques));
+
+                    for (int i = 0; i < list_size(bloques); i++) {
+                        t_bloque_memoria* b = list_get(bloques, i);
+                        agregar_uint32_a_paquete(paquete, b->dir_fisica);
+                        agregar_uint32_a_paquete(paquete, b->tamanio);
+                    }
+                    
+                    enviar_paquete(fd_planificador, paquete);
+                    destruir_paquete(paquete);
+                    
+                    list_destroy_and_destroy_elements(bloques, free);
+                    
+                    job_en_ejecucion = false;
+                    free(contexto);
+                break;}
+
+                case INS_DELETE_CHECKPOINT:{
+                    char* check             = decodificada->parametros[1];
+                    
+                    contexto->registros.PC++; //Incrementa el PC aca porque es bloqueante
+
+                    t_paquete* paquete = crear_paquete(SYSCALL_DELETE_CHECKPOINT);
+                    agregar_uint32_a_paquete(paquete, contexto->JID);
+                    agregar_a_paquete(paquete, contexto, sizeof(t_contexto_job));
+                    agregar_string_a_paquete(paquete, check);
+
+                    enviar_paquete(fd_planificador, paquete);
+                    destruir_paquete(paquete);
+                                        
+                    job_en_ejecucion = false;
+                    free(contexto);
                 break;}
                 
                 case INS_INIT_JOB:{
