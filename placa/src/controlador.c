@@ -15,11 +15,13 @@ static void atender_crear_job(t_buffer* buffer, t_procesar_conexion_args* arg){
     uint32_t jid = 0;
     char* nombre_archivo = NULL;
 
-    log_debug(arg->logger, "## [DEBUG-PLACA] Entró a PLACA_CREAR_JOB, codigo=PLACA_CREAR_JOB");
-
     buffer_deserializar_crear_job(buffer, &jid, &nombre_archivo);
 
-    log_debug(arg->logger, "## [DEBUG-PLACA] JID=%u archivo=%s", jid, nombre_archivo);
+    if (nombre_archivo == NULL) {
+        log_error(arg->logger, "## PLACA_CREAR_JOB con nombre de archivo inválido");
+        responder_codigo(arg->fd_cliente, PLACA_ERROR);
+        return;
+    }
 
     bool ok = crear_job(jid, nombre_archivo, arg->path_instrucciones);
     free(nombre_archivo);
@@ -57,8 +59,13 @@ static void atender_finalizar_job(t_buffer* buffer, t_procesar_conexion_args* ar
 
 static void atender_mensaje(t_buffer* buffer, t_procesar_conexion_args* arg){
     char* mensaje = buffer_leer_string(buffer);
-    log_info(arg->logger, "## Mensaje recibido: %s", mensaje);
-    free(mensaje);
+
+    if (mensaje != NULL) {
+        log_info(arg->logger, "## Mensaje recibido: %s", mensaje);
+        free(mensaje);
+    } else {
+        log_error(arg->logger, "## Mensaje recibido con formato inválido");
+    }
 }
 
 static void atender_alloc(t_buffer* buffer, t_procesar_conexion_args* arg){
@@ -80,9 +87,13 @@ static void atender_free(t_buffer* buffer, t_procesar_conexion_args* arg){
 
     usleep(arg->retardo_memoria * 1000);
 
-    memoria_datos_free(jid, (int)dir_logica);
+    int tamanio_liberado = memoria_datos_free(jid, (int)dir_logica);
 
-    responder_codigo(arg->fd_cliente, PLACA_OK);
+    if (tamanio_liberado >= 0) {
+        responder_uint32(arg->fd_cliente, PLACA_OK, (uint32_t) tamanio_liberado);
+    } else {
+        responder_codigo(arg->fd_cliente, PLACA_ERROR);
+    }
 }
 
 static void atender_solicitar_marco(t_buffer* buffer, t_procesar_conexion_args* arg){
@@ -105,9 +116,9 @@ static void atender_cargar_pagina(t_buffer* buffer, t_procesar_conexion_args* ar
 
     usleep(arg->retardo_memoria * 1000);
 
-    memoria_datos_cargar_pagina(jid, (int)nro_pagina);
+    bool ok = memoria_datos_cargar_pagina(jid, nro_pagina);
 
-    responder_codigo(arg->fd_cliente, PLACA_OK);
+    responder_codigo(arg->fd_cliente, ok ? PLACA_OK : PLACA_ERROR);
 }
 
 static void atender_deslockear_pagina(t_buffer* buffer, t_procesar_conexion_args* arg, op_code codigo){

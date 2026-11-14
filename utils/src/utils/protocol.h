@@ -78,6 +78,11 @@ typedef struct {
     uint32_t tamanio;
 } t_bloque_memoria;
 
+typedef struct {
+    uint32_t jid;
+    t_contexto_ejecucion contexto;
+} t_contexto_con_jid;
+
 char* nombre_modulo(op_code codigo);
 
 // PROTOCOLOS COMUNICACION (HANDSHAKES)
@@ -131,8 +136,7 @@ void buffer_deserializar_contexto_ejecucion(t_buffer* buffer, t_contexto_ejecuci
 //   - 64 bytes -> formato t_contexto_job (con JID)
 // Si el tamaño no corresponde a ninguno de los dos, no toca el contexto y
 // devuelve false, para que el llamador lo trate como un paquete corrupto.
-bool buffer_deserializar_contexto_tolerante(t_buffer* buffer, t_contexto_ejecucion* contexto);
-
+bool buffer_deserializar_page_fault(t_buffer* buffer, t_contexto_ejecucion* contexto, uint32_t* nro_pagina, bool* tiene_jid, uint32_t tamanio_con_jid);
 // Lista de pares [DireccionFisica; Tamaño] que manda el Core.
 // Devuelve una t_list de t_bloque_memoria* (cada uno malloc'd).
 // El que llama la libera con list_destroy_and_destroy_elements(lista, free).

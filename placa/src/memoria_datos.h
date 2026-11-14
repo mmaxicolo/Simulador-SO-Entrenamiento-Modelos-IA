@@ -43,7 +43,7 @@ void memoria_datos_destroy(void);
 
 int memoria_datos_alloc(uint32_t jid, int tamanio);
 
-void memoria_datos_free(uint32_t jid, int direccion_logica);
+int memoria_datos_free(uint32_t jid, int direccion_logica);
 
 void memoria_datos_finalizar_job(uint32_t jid);
 
@@ -55,7 +55,7 @@ int memoria_datos_obtener_marco(uint32_t jid, int nro_pagina);
 
 void memoria_datos_deslockear_paginas(uint32_t jid);
 
-void memoria_datos_cargar_pagina(uint32_t jid, uint32_t nro_pagina);
+bool memoria_datos_cargar_pagina(uint32_t jid, uint32_t nro_pagina);
 
 // Comandos de consola local
 void memoria_datos_cmd_info(void);

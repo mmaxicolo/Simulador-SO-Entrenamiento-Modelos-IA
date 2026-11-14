@@ -354,23 +354,28 @@ int memoria_datos_alloc(uint32_t jid, int tamanio) {
     return direccion_logica;
 }
 
-void memoria_datos_free(uint32_t jid, int direccion_logica){
+int memoria_datos_free(uint32_t jid, int direccion_logica){
     int pagina_inicio = direccion_logica_a_pagina(direccion_logica);
     pthread_mutex_lock(&mutex_memoria);
+
     t_tabla_job* tabla = obtener_tabla_job(jid);
     if (tabla == NULL || pagina_inicio < 0 || pagina_inicio >= tabla->cantidad) {
         pthread_mutex_unlock(&mutex_memoria);
-        return;
+        return -1;
     }
+
     int tamanio = tabla->paginas[pagina_inicio].tamanio_alloc;
     int cantidad_paginas = tabla->paginas[pagina_inicio].cant_paginas_alloc;
-    
+
     for(int i = pagina_inicio; i < pagina_inicio + cantidad_paginas && i < tabla->cantidad; i++) {
         liberar_pagina(&tabla->paginas[i]);
     }
 
-    log_info(logger_placa, "## JID: %u - Liberación - Dirección Lógica: %d - Tamaño: %d", jid, direccion_logica, tamanio);
+    log_info(logger_placa, "## JID: %u - Liberación - Dirección Lógica: %d - Tamaño: %d",
+             jid, direccion_logica, tamanio);
+
     pthread_mutex_unlock(&mutex_memoria);
+    return tamanio;
 }
 
 void memoria_datos_finalizar_job(uint32_t jid){
@@ -445,15 +450,29 @@ void memoria_datos_escribir(uint32_t jid, uint32_t dir_fisica, uint32_t tamanio,
     log_info(logger_placa, "## JID: %u - Escritura - Dir. Física: %u - Tamaño: %u",jid, dir_fisica, tamanio);
 }
 
-void memoria_datos_cargar_pagina(uint32_t jid, uint32_t nro_pagina){
+bool memoria_datos_cargar_pagina(uint32_t jid, uint32_t nro_pagina){
     pthread_mutex_lock(&mutex_memoria);
 
     t_tabla_job* tabla = obtener_tabla_job(jid);
+    if (tabla == NULL || nro_pagina >= tabla->cantidad) {
+        pthread_mutex_unlock(&mutex_memoria);
+        log_warning(logger_placa, "## JID: %u - Página %u inexistente", jid, nro_pagina);
+        return false;
+    }
+
     t_pagina* pagina = &tabla->paginas[nro_pagina];
 
     int marcoLibre = buscar_marco_libre();
     if (marcoLibre == -1){
         marcoLibre = buscar_marco_victima();
+
+        if (marcoLibre == -1) {
+            pthread_mutex_unlock(&mutex_memoria);
+            log_warning(logger_placa, "## JID: %u - No hay marcos disponibles para la página %u",
+                        jid, nro_pagina);
+            return false;
+        }
+
         bajar_victima_al_offload(marcoLibre);
     }
 
@@ -465,7 +484,9 @@ void memoria_datos_cargar_pagina(uint32_t jid, uint32_t nro_pagina){
 
     pthread_mutex_unlock(&mutex_memoria);
 
-    log_info(logger_placa, "## JID: %u - Subida a Memoria - Página: %u - Marco: %d", jid, nro_pagina, marcoLibre);
+    log_info(logger_placa, "## JID: %u - Subida a Memoria - Página: %u - Marco: %d",
+             jid, nro_pagina, marcoLibre);
+    return true;
 }
 
 // // // COMANDOS DE CONSOLA (INFO y TLS) // // //
