@@ -20,6 +20,74 @@ typedef struct {
     t_contexto_ejecucion registros; // Contenedor de PC y registros
 } t_contexto_job;
 
+t_list* traducir_rango_memoria(int fd_placa, int fd_planificador, t_contexto_job* contexto, uint32_t dir_logica, uint32_t tamanio_total, uint32_t tamanio_pagina, t_log* logger);
+t_list* traducir_rango_memoria(int fd_placa, int fd_planificador, t_contexto_job* contexto, uint32_t dir_logica, uint32_t tamanio_total, uint32_t tamanio_pagina, t_log* logger){
+    t_list* bloques = list_create();
+    uint32_t bytes_restantes = tamanio_total;
+    uint32_t dir_actual = dir_logica;
+
+    while (bytes_restantes > 0) {
+        uint32_t nro_pagina = dir_actual / tamanio_pagina;
+        uint32_t desplazamiento = dir_actual % tamanio_pagina;
+
+        // Cuántos bytes caben en la página actual antes del límite
+        uint32_t bytes_en_esta_pagina = tamanio_pagina - desplazamiento;
+        if (bytes_en_esta_pagina > bytes_restantes) {
+            bytes_en_esta_pagina = bytes_restantes;
+        }
+
+        // 1. Pedir marco a la Placa (la página quedará lockeada si está presente)
+        t_paquete* paquete = crear_paquete(SOLICITA_MARCO);
+        agregar_uint32_a_paquete(paquete, contexto->JID);
+        agregar_uint32_a_paquete(paquete, nro_pagina);
+        enviar_paquete(fd_placa, paquete);
+        destruir_paquete(paquete);
+
+        t_paquete* respuesta = recibir_paquete(fd_placa);
+        if (respuesta == NULL) {
+            log_error(logger, "Error de comunicación con la Placa en traducción de rango");
+            list_destroy_and_destroy_elements(bloques, free);
+            return NULL;
+        }
+
+        // 2. Si ocurre Page Fault en cualquiera de las páginas del rango
+        if (respuesta->codigo_operacion == PAGE_FAULT) {
+            destruir_paquete(respuesta);
+            log_info(logger, "## JID: %u - Page Fault - Página: %u", contexto->JID, nro_pagina);
+
+            // Deslockear páginas que se hayan llegado a lockear en este intento
+            t_paquete* deslock = crear_paquete(DESLOCKEAR_PAGINAS);
+            agregar_uint32_a_paquete(deslock, contexto->JID);
+            enviar_paquete(fd_placa, deslock);
+            destruir_paquete(deslock);
+
+            // Notificar Page Fault al Planificador (sin tocar el PC)
+            t_paquete* paquete_pf = crear_paquete(PAGE_FAULT);
+            agregar_a_paquete(paquete_pf, contexto, sizeof(t_contexto_job));
+            agregar_uint32_a_paquete(paquete_pf, nro_pagina);
+            enviar_paquete(fd_planificador, paquete_pf);
+            destruir_paquete(paquete_pf);
+
+            list_destroy_and_destroy_elements(bloques, free);
+            return NULL;
+        }
+
+        // 3. Página presente: calcular dirección física
+        uint32_t marco = buffer_leer_uint32(respuesta->buffer);
+        destruir_paquete(respuesta);
+
+        t_bloque_memoria* bloque = malloc(sizeof(t_bloque_memoria));
+        bloque->direccion_fisica = (marco * tamanio_pagina) + desplazamiento;
+        bloque->tamanio = bytes_en_esta_pagina;
+        list_add(bloques, bloque); 
+
+        // Avanzar a la siguiente página o fragmento
+        dir_actual += bytes_en_esta_pagina;
+        bytes_restantes -= bytes_en_esta_pagina;
+    }
+
+    return bloques;
+}
 
 t_contexto_job* deserializar_contexto(t_buffer* buffer);
 t_contexto_job* deserializar_contexto(t_buffer* buffer) {
