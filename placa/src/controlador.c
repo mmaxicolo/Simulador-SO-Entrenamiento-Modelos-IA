@@ -190,8 +190,17 @@ static void atender_escribir_memoria_core(t_buffer* buffer, t_procesar_conexion_
 }
 
 
+static void atender_solicitar_tam_pagina(t_procesar_conexion_args* arg){
+    uint32_t tam_pagina = (uint32_t) memoria_datos_get_tam_pagina();
+    responder_uint32(arg->fd_cliente, SOLICITAR_TAM_PAGINA, tam_pagina);
+}
+
 void procesar_operacion(t_paquete* paquete, t_procesar_conexion_args* args){
     switch (paquete->codigo_operacion)  {
+        case SOLICITAR_TAM_PAGINA:
+            atender_solicitar_tam_pagina(args);
+            break;
+
         case PLACA_CREAR_JOB:
             atender_crear_job(paquete->buffer, args);
             break; 

@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <commons/string.h>
+#include <commons/collections/list.h>
 
 // // // // // // // // // // // //   VARIABLES PRIVADAS   // // // // // // // // // // // //
 

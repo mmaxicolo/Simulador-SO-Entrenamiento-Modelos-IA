@@ -297,6 +297,10 @@ void memoria_datos_init(t_log* logger, int tam_memoria, int tam_pagina, char* al
              tam_memoria, cantidad_marcos, tam_pagina);
 }
 
+int memoria_datos_get_tam_pagina(void) {
+    return tamanio_pagina;
+}
+
 void memoria_datos_destroy(void) {
     if (tablas_por_job != NULL)
         dictionary_destroy_and_destroy_elements(

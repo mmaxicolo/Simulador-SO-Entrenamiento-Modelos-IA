@@ -39,6 +39,9 @@ void memoria_datos_init(t_log* logger, int tam_memoria, int tam_pagina, char* al
 // Libera la memoria de datos y el array de marcos.
 void memoria_datos_destroy(void);
 
+// Devuelve el tamaño de página configurado (para que el Core lo consulte).
+int memoria_datos_get_tam_pagina(void);
+
 // // // operaciones memoria // // //
 
 int memoria_datos_alloc(uint32_t jid, int tamanio);

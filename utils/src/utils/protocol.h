@@ -53,6 +53,7 @@ typedef enum {
     MARCO,
     DESLOCKEAR_PAGINAS,
     ALLOC,
+    SOLICITAR_TAM_PAGINA,   // Core -> Placa: pide el tamaño de página (la Placa es su dueña)
 
     // ---- Check 4: Planificador <-> Storage ----
     STORAGE_GUARDAR_CHECKPOINT = 90,

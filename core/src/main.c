@@ -49,6 +49,20 @@ int main(int argc, char* argv[]) {
         destruir_paquete(paquete);
     }
 
+    // El config del Core no trae TAM_PAGINA: se lo pedimos a la Placa, que es su dueña.
+    t_paquete* pedido_tp = crear_paquete(SOLICITAR_TAM_PAGINA);
+    enviar_paquete(fd_placa, pedido_tp);
+    destruir_paquete(pedido_tp);
+
+    t_paquete* respuesta_tp = recibir_paquete(fd_placa);
+    if (respuesta_tp != NULL) {
+        tamanio_pagina = buffer_leer_uint32(respuesta_tp->buffer);
+        destruir_paquete(respuesta_tp);
+        log_info(logger, "## TAM_PAGINA recibido de la Placa: %u", tamanio_pagina);
+    } else {
+        log_error(logger, "## No se pudo obtener el TAM_PAGINA de la Placa");
+    }
+
     while(1){
         t_paquete* paquete = recibir_paquete(fd_planificador);
         if (paquete == NULL) {
