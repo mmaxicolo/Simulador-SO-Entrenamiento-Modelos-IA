@@ -10,11 +10,13 @@
 #include "consola.h"
 #include "controlador.h"
 
-void * atender_cliente(void* arg){
+// // // // // // // // // // // //   FUNCIONES AUXILIARES (STATIC)   // // // // // // // // // // // //
+
+static void* atender_cliente(void* arg) {
     t_procesar_conexion_args* args = (t_procesar_conexion_args*) arg;
     int socket_cliente = args->fd_cliente;
     t_log* logger = args->logger;
-    
+
     op_code modulo_conectado = recibir_handshake(socket_cliente);
     args->modulo_conectado = modulo_conectado;
 
@@ -22,10 +24,10 @@ void * atender_cliente(void* arg){
 
     while (1) {
         t_paquete* paquete = recibir_paquete(socket_cliente);
-        if (paquete == NULL) break;    
+        if (paquete == NULL) break;
 
         procesar_operacion(paquete, args);
-        destruir_paquete(paquete);          
+        destruir_paquete(paquete);
     }
 
     close(socket_cliente);
@@ -33,30 +35,24 @@ void * atender_cliente(void* arg){
     return NULL;
 }
 
-int main(int argc, char* argv[]) {
-    if (argc < 2) {
-        fprintf(stderr, "Uso: %s [archivo.config]\n", argv[0]);
-        return 1;
-    }
-    
-    t_config* config = cargar_config(argv[1]);
-    t_log* logger = iniciar_logger("storage.log", "STORAGE", config);
-
-    char* puerto = config_get_string_value(config, "PUERTO_ESCUCHA");
-    int socket_servidor = iniciar_servidor(puerto);
-
-    log_info(logger, "## Servidor storage listo para recibir conexiones");
-
-    if (!fs_init(config, logger)) {
-        log_error(logger, "Fallo al inicializar el File System");
-        return 1;
-    }
-
-    // Iniciar hilo de la consola interactiva
+static void iniciar_hilo_consola(void) {
     pthread_t hilo_consola;
     pthread_create(&hilo_consola, NULL, consola_interactiva, NULL);
     pthread_detach(hilo_consola);
-    
+}
+
+static void lanzar_hilo_cliente(int socket_cliente, t_log* logger) {
+    t_procesar_conexion_args* args = malloc(sizeof(t_procesar_conexion_args));
+    args->fd_cliente = socket_cliente;
+    args->logger = logger;
+    args->modulo_conectado = 0;
+
+    pthread_t hilo_cliente;
+    pthread_create(&hilo_cliente, NULL, atender_cliente, (void*) args);
+    pthread_detach(hilo_cliente);
+}
+
+static void aceptar_conexiones(int socket_servidor, t_log* logger) {
     while (1) {
         int socket_cliente = esperar_cliente(socket_servidor);
 
@@ -65,20 +61,54 @@ int main(int argc, char* argv[]) {
             continue;
         }
 
-        t_procesar_conexion_args* args = malloc(sizeof(t_procesar_conexion_args));
-        args->fd_cliente = socket_cliente;
-        args->logger = logger;
-        args->modulo_conectado = 0;
+        lanzar_hilo_cliente(socket_cliente, logger);
+    }
+}
 
-        pthread_t hilo_cliente;
-        pthread_create(&hilo_cliente, NULL, atender_cliente, (void*) args);
-        pthread_detach(hilo_cliente);
+static bool inicializar_entorno(const char* path_config, t_config** out_config, t_log** out_logger, int* out_socket_servidor) {
+    *out_config = cargar_config((char*)path_config);
+    *out_logger = iniciar_logger("storage.log", "STORAGE", *out_config);
+
+    char* puerto = config_get_string_value(*out_config, "PUERTO_ESCUCHA");
+    *out_socket_servidor = iniciar_servidor(puerto);
+
+    log_info(*out_logger, "## Servidor storage listo para recibir conexiones");
+
+    if (!fs_init(*out_config, *out_logger)) {
+        log_error(*out_logger, "Fallo al inicializar el File System");
+        return false;
     }
 
+    return true;
+}
+
+static void liberar_entorno(int socket_servidor, t_config* config, t_log* logger) {
     close(socket_servidor);
     fs_destroy();
     config_destroy(config);
     log_destroy(logger);
+}
+
+
+// // // // // // // // // // // //   FUNCIONES PÚBLICAS (INTERFAZ)   // // // // // // // // // // // //
+
+int main(int argc, char* argv[]) {
+    if (argc < 2) {
+        fprintf(stderr, "Uso: %s [archivo.config]\n", argv[0]);
+        return 1;
+    }
+
+    t_config* config = NULL;
+    t_log* logger = NULL;
+    int socket_servidor = -1;
+
+    if (!inicializar_entorno(argv[1], &config, &logger, &socket_servidor)) {
+        return 1;
+    }
+
+    iniciar_hilo_consola();
+    aceptar_conexiones(socket_servidor, logger);
+    liberar_entorno(socket_servidor, config, logger);
 
     return 0;
 }
