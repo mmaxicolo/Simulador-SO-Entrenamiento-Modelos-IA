@@ -266,9 +266,11 @@ static void bajar_victima_al_offload(int victima) {
     t_tabla_job* tabla = obtener_tabla_job(jid_victima);
     t_pagina* pagina = &tabla->paginas[pagina_victima];
 
-    offload_escribir_pagina(pagina->slot_offload, puntero_inicio_marco(victima));
+    if (marcos[victima].bit_modificado) {
+        offload_escribir_pagina(pagina->slot_offload, puntero_inicio_marco(victima));
+        log_info(logger_placa, "## JID: %u - Bajada al Offload - Página: %u", jid_victima, pagina_victima);
+    }
 
-    log_info(logger_placa, "## JID: %u - Bajada al Offload - Página: %u", jid_victima, pagina_victima);
     log_info(logger_placa, "## Reemplazo - Marco: %d - JID Víctima: %u - Página Víctima: %u", victima, jid_victima, pagina_victima);
 
     pagina->presente = false;

@@ -265,8 +265,11 @@ int main(int argc, char* argv[]) {
                     uint32_t dir_entrada = *obtener_puntero_registro(contexto, reg_entrada);
                     uint32_t dir_salida = *obtener_puntero_registro(contexto, reg_salida);
 
-                    contexto->registros.E1 = leer_memoria_placa(fd_placa, contexto->JID, dir_pesos,logger);
-                    contexto->registros.E2 = leer_memoria_placa(fd_placa, contexto->JID, dir_entrada,logger);
+                    contexto->registros.E1 = leer_memoria_placa(fd_placa, contexto->JID, dir_pesos, logger);
+                    contexto->registros.E2 = leer_memoria_placa(fd_placa, contexto->JID, dir_entrada, logger);
+                    if (decodificada->tipo == INS_UPDATE) {
+                        contexto->registros.E3 = leer_memoria_placa(fd_placa, contexto->JID, dir_salida, logger);
+                    }
 
                     if(decodificada->tipo == INS_FORWARD || decodificada->tipo == INS_BACKWARD){
                         char* reg_acumulador = decodificada->parametros[4];     
@@ -278,6 +281,7 @@ int main(int argc, char* argv[]) {
                     if(decodificada->tipo == INS_UPDATE){
                         contexto->registros.E2 = (contexto->registros.E1 + contexto->registros.E2) / 2;
                         contexto->registros.E3 = contexto->registros.E3 - contexto->registros.E2;
+                        escribir_memoria_placa(fd_placa, contexto->JID, dir_entrada, &(contexto->registros.E2));
                     }
 
                     escribir_memoria_placa(fd_placa, contexto->JID, dir_salida, &(contexto->registros.E3));
@@ -289,7 +293,7 @@ int main(int argc, char* argv[]) {
                     destruir_paquete(deslock);
                 
                 break;
-
+                
                 case INS_ALLOC:{
                     uint32_t* registro  = obtener_puntero_registro(contexto, decodificada->parametros[1]);
                     uint32_t  tamanio_alloc = atoi(decodificada->parametros[2]);
