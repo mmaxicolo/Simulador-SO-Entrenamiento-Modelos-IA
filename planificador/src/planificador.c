@@ -1001,52 +1001,63 @@ static void atender_free(int socket_core, t_paquete *paquete)
 {
     uint32_t jid = buffer_leer_uint32(paquete->buffer);
     uint32_t dir_logica = buffer_leer_uint32(paquete->buffer);
-    bool ok = false;
 
     t_job *job = obtener_job_del_paquete(socket_core, jid, true);
     if (job == NULL)
     {
         log_warning(logger, "## FREE de JID %d desconocido o Core no asignado", jid);
+        responder_codigo(socket_core, PLACA_ERROR);
+        return;
+    }
+
+    log_syscall(job, "FREE");
+    job->cantidad_syscalls++;
+
+    t_paquete *p = crear_paquete(PLACA_FREE);
+    agregar_uint32_a_paquete(p, jid);
+    agregar_uint32_a_paquete(p, dir_logica);
+    t_paquete *resp = pedir_a_placa(p);
+    destruir_paquete(p);
+
+    if (resp == NULL)
+    {
+        log_error(logger, "## (%d) - La Placa no respondió al liberar la memoria", jid);
+        destruir_paquete(resp);
+        responder_codigo(socket_core, PLACA_ERROR);
+        return;
+    }
+
+    if (resp->codigo_operacion != PLACA_OK)
+    {
+        log_error(logger, "## (%d) - La Placa no pudo liberar la memoria", jid);
+        destruir_paquete(resp);
+        responder_codigo(socket_core, PLACA_ERROR);
+        return;
+    }
+
+    if (resp->buffer->tamanio < sizeof(uint32_t))
+    {
+        log_error(logger, "## (%d) - La Placa devolvió una respuesta inválida al liberar la memoria",
+                  jid);
+        destruir_paquete(resp);
+        responder_codigo(socket_core, PLACA_ERROR);
+        return;
+    }
+
+    uint32_t tamanio_liberado = buffer_leer_uint32(resp->buffer);
+
+    if (tamanio_liberado <= job->memoria_actual)
+    {
+        job->memoria_actual -= tamanio_liberado;
     }
     else
     {
-        log_syscall(job, "FREE");
-        job->cantidad_syscalls++;
-
-        t_paquete *p = crear_paquete(PLACA_FREE);
-        agregar_uint32_a_paquete(p, jid);
-        agregar_uint32_a_paquete(p, dir_logica);
-        t_paquete *resp = pedir_a_placa(p);
-        destruir_paquete(p);
-
-        if (resp == NULL)
-        {
-            log_error(logger, "## (%d) - La Placa no respondió al liberar la memoria", jid);
-        }
-        else if (resp->codigo_operacion != PLACA_OK)
-        {
-            log_error(logger, "## (%d) - La Placa no pudo liberar la memoria", jid);
-        }
-        else if (resp->buffer->tamanio < sizeof(uint32_t))
-        {
-            log_error(logger, "## (%d) - La Placa devolvió una respuesta inválida al liberar la memoria", jid);
-        }
-        else
-        {
-            uint32_t tamanio_liberado = buffer_leer_uint32(resp->buffer);
-            if (tamanio_liberado <= job->memoria_actual)
-                job->memoria_actual -= tamanio_liberado;
-            else
-                job->memoria_actual = 0;
-            ok = true;
-        }
-        destruir_paquete(resp);
+        job->memoria_actual = 0;
     }
 
-    // El Core queda bloqueado esperando esta respuesta: hay que mandarla SIEMPRE.
-    t_paquete *r = crear_paquete(ok ? PLACA_OK : PLACA_ERROR);
-    enviar_paquete(socket_core, r);
-    destruir_paquete(r);
+    destruir_paquete(resp);
+
+    responder_codigo(socket_core, PLACA_OK);
 }
 
 static void atender_syscall_de_servicio(int socket_core, t_paquete *paquete, t_tipo_servicio tipo, const char *nombre_syscall)
