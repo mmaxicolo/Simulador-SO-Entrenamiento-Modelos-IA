@@ -176,7 +176,6 @@ int main(int argc, char* argv[]) {
                         destruir_paquete(paquete);
 
                         job_en_ejecucion = false;
-                        free(contexto);
 
                         break;
                     }   
@@ -256,13 +255,18 @@ int main(int argc, char* argv[]) {
                 
                 case INS_FORWARD:  //FORWARD P0 P1 P2 BX
                 case INS_BACKWARD: //BACKWARD P0 P1 P2 BX
-                case INS_UPDATE: { //UPDATE P2 P3 P0
-                    uint32_t dir_pesos   = dir_fisica[0];
-                    uint32_t dir_entrada = dir_fisica[1];
-                    uint32_t dir_salida  = dir_fisica[2];
+                case INS_UPDATE:   //UPDATE P2 P3 P0
 
-                    contexto->registros.E1 = leer_memoria_placa(fd_placa, contexto->JID, dir_pesos, logger);
-                    contexto->registros.E2 = leer_memoria_placa(fd_placa, contexto->JID, dir_entrada, logger);
+                    char* reg_pesos = decodificada->parametros[1];      
+                    char* reg_entrada = decodificada->parametros[2];    
+                    char* reg_salida = decodificada->parametros[3];     
+
+                    uint32_t dir_pesos = *obtener_puntero_registro(contexto, reg_pesos);
+                    uint32_t dir_entrada = *obtener_puntero_registro(contexto, reg_entrada);
+                    uint32_t dir_salida = *obtener_puntero_registro(contexto, reg_salida);
+
+                    contexto->registros.E1 = leer_memoria_placa(fd_placa, contexto->JID, dir_pesos,logger);
+                    contexto->registros.E2 = leer_memoria_placa(fd_placa, contexto->JID, dir_entrada,logger);
 
                     if(decodificada->tipo == INS_FORWARD || decodificada->tipo == INS_BACKWARD){
                         char* reg_acumulador = decodificada->parametros[4];     
@@ -283,8 +287,8 @@ int main(int argc, char* argv[]) {
                     agregar_uint32_a_paquete(deslock, contexto->JID);
                     enviar_paquete(fd_placa, deslock);
                     destruir_paquete(deslock);
-                    break;
-                }
+                
+                break;
 
                 case INS_ALLOC:{
                     uint32_t* registro  = obtener_puntero_registro(contexto, decodificada->parametros[1]);
