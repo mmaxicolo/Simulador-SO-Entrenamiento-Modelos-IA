@@ -56,6 +56,7 @@ char *path_reportes = NULL;
 
 int estimacion_inicial = 0;
 double hrrn_alfa = 0.5;
+bool es_hrrn = false;
 
 typedef struct
 {
@@ -84,6 +85,48 @@ static uint64_t now_ms(void)
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+}
+
+// HRRN: al terminar una ráfaga, recalcula la estimación de la próxima. Se llama ANTES de cambiarle el estado (todavía está en EXEC).
+static void actualizar_estimacion_hrrn(t_job *job)
+{
+    if (!es_hrrn || job == NULL || job->estado != JOB_EXEC)
+        return;
+
+    double rafaga_real = (double)(now_ms() - job->exec_start_ms);
+    job->estimacion_rafaga = hrrn_alfa * rafaga_real
+                           + (1.0 - hrrn_alfa) * job->estimacion_rafaga;
+}
+
+// HRRN: elige el índice de cola_ready con mayor (W + S) / S.
+// Se llama con mutex_cola_ready ya tomado.
+static int elegir_indice_hrrn(void)
+{
+    struct timeval ahora;
+    gettimeofday(&ahora, NULL);
+
+    int mejor_indice = 0;
+    double mejor_prioridad = -1.0;
+
+    for (int i = 0; i < list_size(cola_ready); i++)
+    {
+        t_job *j = list_get(cola_ready, i);
+
+        double espera = (ahora.tv_sec - j->timestamp_ready.tv_sec) * 1000.0
+                      + (ahora.tv_usec - j->timestamp_ready.tv_usec) / 1000.0;
+        double s = j->estimacion_rafaga > 0 ? j->estimacion_rafaga : 1.0;
+        double prioridad = (espera + s) / s;
+
+        log_info(logger, "## (%d) - Prioridad HRRN calculada: %.2f - Estimación próxima ráfaga: %.2f",
+                 j->jid, prioridad, j->estimacion_rafaga);
+
+        if (prioridad > mejor_prioridad)   // ">" estricto: en empate gana el que llegó antes
+        {
+            mejor_prioridad = prioridad;
+            mejor_indice = i;
+        }
+    }
+    return mejor_indice;
 }
 
 typedef struct
@@ -146,6 +189,7 @@ if (mensaje != NULL)
         job_huerfano->fd_core_asignado = -1;
         deslockear_paginas_job(job_huerfano->jid);
 
+        actualizar_estimacion_hrrn(job_huerfano);
         t_estado_job estado_anterior = job_huerfano->estado;
         job_huerfano->estado = JOB_READY;
         gettimeofday(&job_huerfano->timestamp_ready, NULL);
@@ -230,7 +274,8 @@ t_job *planificar_corto_plazo(void)
         pthread_mutex_unlock(&mutex_cola_ready);
         return NULL;
     }
-    t_job *job = list_remove(cola_ready, 0);
+    int indice = es_hrrn ? elegir_indice_hrrn() : 0;
+    t_job *job = list_remove(cola_ready, indice);
     pthread_mutex_unlock(&mutex_cola_ready);
 
     // Acumula el tiempo que estuvo en READY (desde que entró hasta ahora).
@@ -271,6 +316,7 @@ void bloquear_job(t_job *job, t_motivo_liberacion motivo)
     pthread_mutex_lock(&mutex_cola_ready);
     list_remove_element(cola_ready, job);
     pthread_mutex_unlock(&mutex_cola_ready);
+    actualizar_estimacion_hrrn(job);
 
     t_estado_job estado_anterior = job->estado;
     job->estado = JOB_BLOCKED;
@@ -714,6 +760,7 @@ t_job *crear_job(char *path_pseudocodigo)
     job->cantidad_transiciones_ready_exec = 0;
     job->tamano_max_memoria = 0;
     job->memoria_actual = 0;
+    job->estimacion_rafaga = estimacion_inicial;
     memset(&job->timestamp_admision, 0, sizeof(job->timestamp_admision));
     gettimeofday(&job->timestamp_new, NULL);
 
@@ -1288,6 +1335,7 @@ static void manejar_paquete_del_core(int socket_core, t_paquete *paquete)
         }
         log_info(logger, "## (%d) Pasa del estado EXEC al estado READY", job->jid);
 
+        actualizar_estimacion_hrrn(job);
         job->estado = JOB_READY;
         gettimeofday(&job->timestamp_ready, NULL);
         pthread_mutex_lock(&mutex_cola_ready);
@@ -1516,15 +1564,6 @@ int main(int argc, char *argv[])
     if (config_has_property(config, "PATH_REPORTES"))
         path_reportes = config_get_string_value(config, "PATH_REPORTES");
 
-    // ---- Prueba propia temporal: Fase 1 completa sin Core real ----
-    // for (int i = 0; i < 6; i++) {
-    //     crear_job("job_de_prueba.txt");
-    // }
-
-    // t_job* job_en_ejecucion = planificar_corto_plazo();
-    // if (job_en_ejecucion != NULL) {
-    // finalizar_job(job_en_ejecucion, "EXIT");
-    // }
 
     char *ip_storage = config_get_string_value(config, "IP_STORAGE");
     char *puerto_storage = config_get_string_value(config, "PUERTO_STORAGE");
@@ -1588,8 +1627,9 @@ int main(int argc, char *argv[])
         }
         else if (algoritmo != NULL && strcmp(algoritmo, "HRRN") == 0)
         {
-            log_info(logger, "## Algoritmo HRRN: estimacion_inicial=%d ms - alfa=%.2f",
-                     estimacion_inicial, hrrn_alfa);
+            es_hrrn = true;
+            quantum = 0;   // HRRN no desaloja: sin timer de quantum
+            log_info(logger, "## Algoritmo HRRN: estimacion_inicial=%d ms - alfa=%.2f", estimacion_inicial, hrrn_alfa);
         }
         else
         {
