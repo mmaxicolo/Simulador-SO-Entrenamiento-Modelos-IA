@@ -9,6 +9,18 @@
 #include <stdint.h>
 #include <unistd.h>
 
+// // // // // // // // // // // //   FUNCIONES AUXILIARES (STATIC)   // // // // // // // // // // // //
+
+static void enviar_respuesta_checkpoint(int fd_cliente, const void* datos, uint32_t leidos) {
+    t_paquete* resp = crear_paquete(STORAGE_OK);
+    agregar_uint32_a_paquete(resp, leidos);
+    if (leidos > 0 && datos != NULL) {
+        agregar_a_paquete(resp, (void*)datos, leidos);
+    }
+    enviar_paquete(fd_cliente, resp);
+    destruir_paquete(resp);
+}
+
 static void atender_guardar_checkpoint(t_buffer* buffer, t_procesar_conexion_args* arg){
     char* nombre = NULL;
     uint32_t tamanio = 0; 
@@ -39,14 +51,7 @@ static void atender_cargar_checkpoint(t_buffer* buffer, t_procesar_conexion_args
 
     if (fs_leer_checkpoint(nombre, 0, &datos, &leidos)) {
         log_info(arg->logger, "## Carga Checkpoint: %s - Tamaño: %u completada", nombre, leidos);
-
-        t_paquete* resp = crear_paquete(STORAGE_OK);
-        agregar_uint32_a_paquete(resp, leidos);
-        if (leidos > 0 && datos != NULL) {
-            agregar_a_paquete(resp, datos, leidos);
-        }
-        enviar_paquete(arg->fd_cliente, resp);
-        destruir_paquete(resp);
+        enviar_respuesta_checkpoint(arg->fd_cliente, datos, leidos);
         free(datos);
     } else {
         responder_codigo(arg->fd_cliente, STORAGE_ERROR);
@@ -76,6 +81,9 @@ static void atender_mensaje(t_buffer* buffer, t_procesar_conexion_args* arg){
     log_info(arg->logger, "## Mensaje recibido: %s", mensaje);
     free(mensaje);
 }
+
+
+// // // // // // // // // // // //   FUNCIONES PÚBLICAS (INTERFAZ)   // // // // // // // // // // // //
 
 void procesar_operacion(t_paquete* paquete, t_procesar_conexion_args* args){
     switch (paquete->codigo_operacion) {
