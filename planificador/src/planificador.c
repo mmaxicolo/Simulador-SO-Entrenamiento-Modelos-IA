@@ -928,6 +928,7 @@ static void atender_free(int socket_core, t_paquete *paquete)
     if (job == NULL)
     {
         log_warning(logger, "## FREE de JID %d desconocido o Core no asignado", jid);
+        responder_codigo(socket_core, PLACA_ERROR);
         return;
     }
 
@@ -944,6 +945,7 @@ static void atender_free(int socket_core, t_paquete *paquete)
     {
         log_error(logger, "## (%d) - La Placa no respondió al liberar la memoria", jid);
         destruir_paquete(resp);
+        responder_codigo(socket_core, PLACA_ERROR);
         return;
     }
 
@@ -951,6 +953,7 @@ static void atender_free(int socket_core, t_paquete *paquete)
     {
         log_error(logger, "## (%d) - La Placa no pudo liberar la memoria", jid);
         destruir_paquete(resp);
+        responder_codigo(socket_core, PLACA_ERROR);
         return;
     }
 
@@ -959,6 +962,7 @@ static void atender_free(int socket_core, t_paquete *paquete)
         log_error(logger, "## (%d) - La Placa devolvió una respuesta inválida al liberar la memoria",
                   jid);
         destruir_paquete(resp);
+        responder_codigo(socket_core, PLACA_ERROR);
         return;
     }
 
@@ -974,6 +978,8 @@ static void atender_free(int socket_core, t_paquete *paquete)
     }
 
     destruir_paquete(resp);
+
+    responder_codigo(socket_core, PLACA_OK);
 }
 
 static void atender_syscall_de_servicio(int socket_core, t_paquete *paquete, t_tipo_servicio tipo, const char *nombre_syscall)

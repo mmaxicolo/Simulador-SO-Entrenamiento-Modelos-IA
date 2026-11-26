@@ -447,7 +447,6 @@ void fs_cmd_info(void) {
         }
     }
 
-    // 3. Imprimir información human-readable
     printf("\n================ SUPERBLOQUE ================\n");
     printf("  Magic Number:                 %s\n", magic_str);
     printf("  Tamaño de Bloque:             %u bytes\n", sb.tam_bloque);
