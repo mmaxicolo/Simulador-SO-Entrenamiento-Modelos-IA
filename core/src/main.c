@@ -170,7 +170,7 @@ int main(int argc, char* argv[]) {
 
                         // Notificar desalojo al Planificador
                         t_paquete* paquete = crear_paquete(PAGE_FAULT);
-                        agregar_a_paquete(paquete, contexto, sizeof(t_contexto_ejecucion));
+                        agregar_a_paquete(paquete, contexto, sizeof(t_contexto_job));
                         agregar_uint32_a_paquete(paquete, nro_pagina); // <--- Dato que necesita el Planificador
                         enviar_paquete(fd_planificador,paquete);
                         destruir_paquete(paquete);
