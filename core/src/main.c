@@ -458,7 +458,7 @@ int main(int argc, char* argv[]) {
 
                     t_list* bloques = traducir_rango_memoria(fd_placa, fd_planificador, contexto, *dir_log_check, *tamanio_check, tamanio_pagina, logger);
                     
-                    if (bloques == NULL) {job_en_ejecucion = false;   break;} // Si hubo Page Fault, traducir_rango_memoria ya notificó al Planificador y deslockeó
+                    if (bloques == NULL) {job_en_ejecucion = false; free(contexto); break;} // Si hubo Page Fault, traducir_rango_memoria ya notificó al Planificador y deslockeó
 
                     contexto->registros.PC++; //Incrementa el PC aca porque es bloqueante
 
