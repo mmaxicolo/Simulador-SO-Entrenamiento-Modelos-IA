@@ -1679,5 +1679,9 @@ int main(int argc, char *argv[])
         pthread_detach(hilo_cliente);
     }
 
+    config_destroy(config);
+    log_destroy(logger);
+
     return 0;
+    
 }

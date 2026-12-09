@@ -34,6 +34,12 @@ static uint32_t* tabla_fat = NULL;
 // Mutex para sincronizar accesos concurrentes al volumen
 static pthread_mutex_t mutex_fs = PTHREAD_MUTEX_INITIALIZER;
 
+// true mientras se esta recuperando el journal. En ese modo los cambios de la
+// FAT se acumulan solo en memoria y se escriben una sola vez al final: si no,
+// se reescribe la FAT completa por cada entrada recuperada y la recuperacion
+// tarda 25 segundos en vez de 6.
+static bool en_recuperacion = false;
+
 
 // // // // // // // // // // // //   FUNCIONES AUXILIARES (STATIC)   // // // // // // // // // // // //
 
@@ -278,7 +284,14 @@ static void aplicar_fat(uint32_t nro_bloque, uint32_t valor) {
     if (es_bloque_datos_valido(nro_bloque)) {
         tabla_fat[nro_bloque] = valor;
         log_info(fs_logger, "## Acceso FAT - Entrada: %u - Valor: 0x%X", nro_bloque, valor);
-        sincronizar_fat();
+
+        // En operacion normal la FAT se persiste en el momento.
+        // En recuperacion se persiste una sola vez, al terminar (ver
+        // montar_volumen_existente): si no, cada entrada recuperada
+        // reescribe los 64 bloques de la FAT y tarda 6,4 s cada una.
+        if (!en_recuperacion) {
+            sincronizar_fat();
+        }
     }
 }
 
@@ -423,7 +436,14 @@ static bool montar_volumen_existente(const char* path_storage, int retardo_commi
     cargar_fat_desde_disco();
 
     if (journal_init(path_storage, retardo_commit, fs_logger)) {
+        // Durante la recuperacion la FAT se actualiza solo en memoria
+        // (ver aplicar_fat) y se escribe una unica vez al final.
+        en_recuperacion = true;
         journal_recuperar(aplicar_dir, aplicar_fat, aplicar_write, tam_bloque);
+        en_recuperacion = false;
+
+        // Persistir la FAT completa una sola vez (64 bloques x 100 ms = 6,4 s).
+        sincronizar_fat();
     }
 
     return true;

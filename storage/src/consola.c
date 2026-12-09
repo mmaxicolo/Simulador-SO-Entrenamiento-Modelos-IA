@@ -11,6 +11,8 @@
 #include <readline/readline.h>
 #include <readline/history.h>
 
+extern int rl_catch_signals;
+
 // // // // // // // // // // // //   FUNCIONES AUXILIARES (STATIC)   // // // // // // // // // // // //
 
 static bool es_hex_valido(const char* hex_str) {
@@ -156,6 +158,7 @@ static bool despachar_comando(char** tokens) {
 
 void* consola_interactiva(void* arg) {
     (void)arg;
+    rl_catch_signals = 0;
 
     printf("\n=== Consola de STORAGE iniciada ===\n");
     printf("Comandos disponibles: INFO, LS, CAT, WRITE, RM, CLEAR, EXIT\n\n");

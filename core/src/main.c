@@ -567,6 +567,7 @@ int main(int argc, char* argv[]) {
                     if (pendiente != NULL) {
                         if (pendiente->codigo_operacion == INTERRRUPCION_QUANTUM) {
                             hay_interrupcion = true;
+                            destruir_paquete(pendiente);      // <-- AGREGÁ ESTA LÍNEA
                         } else {
                             // No es una interrupción: no la perdemos. Queda en
                             // espera para la próxima respuesta que necesite el Core.
@@ -596,6 +597,8 @@ int main(int argc, char* argv[]) {
 
     }
 
-    
+    config_destroy(config);
+    log_destroy(logger);
+
     return 0;
 }
