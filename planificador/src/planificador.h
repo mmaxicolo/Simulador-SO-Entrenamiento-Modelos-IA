@@ -27,6 +27,14 @@ typedef enum {
     MOTIVO_SYSCALL_BLOQUEANTE 
 } t_motivo_liberacion;
 
+// ---- Algoritmos de planificación ----
+typedef enum {
+    ALGORITMO_FIFO,
+    ALGORITMO_RR,
+    ALGORITMO_HRRN,
+    ALGORITMO_DESCONOCIDO
+} t_algoritmo_planificacion;
+
 
 // ---- Estructura administrativa del Job ----
 typedef struct {

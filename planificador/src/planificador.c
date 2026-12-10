@@ -119,12 +119,12 @@ void *atender_cliente(void *arg)
 
         if (paquete->codigo_operacion == MENSAJE)
         {
-char *mensaje = buffer_leer_string(paquete->buffer);
-if (mensaje != NULL)
-{
-    log_info(logger, "## Mensaje recibido: %s", mensaje);
-    free(mensaje);
-}
+            char *mensaje = buffer_leer_string(paquete->buffer);
+            if (mensaje != NULL)
+            {
+                log_info(logger, "## Mensaje recibido: %s", mensaje);
+                free(mensaje);
+            }
         }
         else
         {
@@ -810,13 +810,13 @@ static void atender_page_fault(int socket_core, t_paquete *paquete)
     t_contexto_ejecucion contexto;
     memset(&contexto, 0, sizeof(contexto));
 
-uint32_t nro_pagina = 0;
-bool tiene_jid = false;
+    uint32_t nro_pagina = 0;
+    bool tiene_jid = false;
 
-if (!buffer_deserializar_page_fault(paquete->buffer, &contexto, &nro_pagina, &tiene_jid, sizeof(uint32_t) + sizeof(t_contexto_ejecucion))) {
-    log_error(logger, "## PAGE_FAULT con formato de contexto desconocido");
-    return;
-}
+    if (!buffer_deserializar_page_fault(paquete->buffer, &contexto, &nro_pagina, &tiene_jid, sizeof(uint32_t) + sizeof(t_contexto_ejecucion))) {
+        log_error(logger, "## PAGE_FAULT con formato de contexto desconocido");
+        return;
+    }
 
 
     t_job *job = obtener_job_del_paquete(socket_core, contexto.JID, tiene_jid);
@@ -911,12 +911,12 @@ static void atender_alloc(int socket_core, t_paquete *paquete)
         return;
     }
 
-job->memoria_actual += tamanio;
+    job->memoria_actual += tamanio;
 
-if (job->memoria_actual > job->tamano_max_memoria)
-{
-    job->tamano_max_memoria = job->memoria_actual;
-}
+    if (job->memoria_actual > job->tamano_max_memoria)
+    {
+        job->tamano_max_memoria = job->memoria_actual;
+    }
 }
 
 static void atender_free(int socket_core, t_paquete *paquete)
@@ -1162,34 +1162,34 @@ static void manejar_paquete_del_core(int socket_core, t_paquete *paquete)
         return;
     }
 
-case SYSCALL_INIT_JOB:
-{
-    char *path = buffer_leer_string(paquete->buffer);
-    if (path == NULL)
+    case SYSCALL_INIT_JOB:
     {
-        log_error(logger, "## INIT_JOB sin path válido");
+        char *path = buffer_leer_string(paquete->buffer);
+        if (path == NULL)
+        {
+            log_error(logger, "## INIT_JOB sin path válido");
+            return;
+        }
+
+        uint32_t jid_solicitante = buffer_leer_uint32(paquete->buffer);
+        log_info(logger, "## (%d) - Solicitó syscall: INIT_JOB", jid_solicitante);
+
+        t_job *job_solicitante = buscar_job_por_jid((int)jid_solicitante);
+        if (job_solicitante != NULL)
+        {
+            job_solicitante->cantidad_syscalls++;
+        }
+
+        t_job *nuevo = crear_job(path);
+        free(path);
+
+        t_paquete *resp = crear_paquete(SYSCALL_INIT_JOB);
+        agregar_uint32_a_paquete(resp, (uint32_t)nuevo->jid);
+        agregar_a_paquete(resp, &nuevo->contexto, sizeof(t_contexto_ejecucion));
+        enviar_paquete(socket_core, resp);
+        destruir_paquete(resp);
         return;
     }
-
-    uint32_t jid_solicitante = buffer_leer_uint32(paquete->buffer);
-    log_info(logger, "## (%d) - Solicitó syscall: INIT_JOB", jid_solicitante);
-
-    t_job *job_solicitante = buscar_job_por_jid((int)jid_solicitante);
-    if (job_solicitante != NULL)
-    {
-        job_solicitante->cantidad_syscalls++;
-    }
-
-    t_job *nuevo = crear_job(path);
-    free(path);
-
-    t_paquete *resp = crear_paquete(SYSCALL_INIT_JOB);
-    agregar_uint32_a_paquete(resp, (uint32_t)nuevo->jid);
-    agregar_a_paquete(resp, &nuevo->contexto, sizeof(t_contexto_ejecucion));
-    enviar_paquete(socket_core, resp);
-    destruir_paquete(resp);
-    return;
-}
 
     case SYSCALL_EXIT:
     {
@@ -1350,15 +1350,44 @@ void destruir_timers_quantum(void)
     pthread_mutex_unlock(&mutex_timers_quantum);
 }
 
+static t_algoritmo_planificacion parsear_algoritmo(const char *algoritmo)
+{
+    if (algoritmo != NULL && strcmp(algoritmo, "FIFO") == 0)
+    {
+        quantum = 0;
+        log_info(logger, "## Algoritmo FIFO: timer de quantum deshabilitado");
+        return ALGORITMO_FIFO;
+    }
+    if (algoritmo != NULL && strcmp(algoritmo, "RR") == 0)
+    {
+        log_info(logger, "## Algoritmo RR: quantum=%d ms", quantum);
+        return ALGORITMO_RR;
+    }
+    if (algoritmo != NULL && strcmp(algoritmo, "HRRN") == 0)
+    {
+        log_info(logger, "## Algoritmo HRRN: estimacion_inicial=%d ms - alfa=%.2f",
+                 estimacion_inicial, hrrn_alfa);
+        return ALGORITMO_HRRN;
+    }
+
+    log_error(logger, "## ALGORITMO_PLANIFICACION desconocido: %s",
+              algoritmo != NULL ? algoritmo : "(null)");
+    return ALGORITMO_DESCONOCIDO;
+}
+
 int main(int argc, char *argv[])
 {
     signal(SIGPIPE, SIG_IGN);
+
     if (argc < 2)
     {
         fprintf(stderr, "Uso: %s [archivo.config] [script_inicial_opcional]\n", argv[0]);
         return 1;
     }
+
     inicializar_estructuras_planificador(); // lo colocamos acá porque no depende de nada
+
+    // ------------------------------- CONFIG ---------------------------------- //
 
     t_config *config = cargar_config(argv[1]);
 
@@ -1379,22 +1408,24 @@ int main(int argc, char *argv[])
     if (config_has_property(config, "PATH_REPORTES"))
         path_reportes = config_get_string_value(config, "PATH_REPORTES");
 
-    // ---- Prueba propia temporal: Fase 1 completa sin Core real ----
-    // for (int i = 0; i < 6; i++) {
-    //     crear_job("job_de_prueba.txt");
-    // }
-
-    // t_job* job_en_ejecucion = planificar_corto_plazo();
-    // if (job_en_ejecucion != NULL) {
-    // finalizar_job(job_en_ejecucion, "EXIT");
-    // }
 
     char *ip_storage = config_get_string_value(config, "IP_STORAGE");
     char *puerto_storage = config_get_string_value(config, "PUERTO_STORAGE");
     char *ip_placa = config_get_string_value(config, "IP_PLACA");
     char *puerto_placa = config_get_string_value(config, "PUERTO_PLACA");
 
-    // conexion a placa y storage
+    char *puerto = config_get_string_value(config, "PUERTO_ESCUCHA");
+
+    // leer quantum del config (0 = FIFO, >0 = RR)
+    quantum = config_get_int_value(config, "RR_QUANTUM");
+
+    // leer algoritmo: si es FIFO, forzar quantum=0 para no lanzar timer
+    if (config_has_property(config, "ALGORITMO_PLANIFICACION"))
+        parsear_algoritmo(config_get_string_value(config, "ALGORITMO_PLANIFICACION"));
+
+    // ---------------------------------------------------------------------- //
+
+    // CONEXION A PLACA
     int fd_placa_local = crear_conexion(ip_placa, puerto_placa);
     if (enviar_handshake(fd_placa_local, HANDSHAKE_PLANIFICADOR) == 0)
     {
@@ -1409,6 +1440,7 @@ int main(int argc, char *argv[])
         destruir_paquete(paquete);
     }
 
+    // CONEXION A STORAGE
     fd_storage = crear_conexion(ip_storage, puerto_storage);
     if (enviar_handshake(fd_storage, HANDSHAKE_PLANIFICADOR) == 0)
     {
@@ -1419,43 +1451,13 @@ int main(int argc, char *argv[])
         destruir_paquete(paquete);
     }
 
-    // levantar servidor
-    char *puerto = config_get_string_value(config, "PUERTO_ESCUCHA");
+    // LEVANTAR SERVIDOR
     int socket_servidor = iniciar_servidor(puerto);
-
     log_info(logger, "## Servidor planificador listo para recibir conexiones.");
 
-    // leer quantum del config (0 = FIFO, >0 = RR)
-    quantum = config_get_int_value(config, "RR_QUANTUM");
-
-    // leer algoritmo: si es FIFO, forzar quantum=0 para no lanzar timer
-    if (config_has_property(config, "ALGORITMO_PLANIFICACION"))
-    {
-        char *algoritmo = config_get_string_value(config, "ALGORITMO_PLANIFICACION");
-        if (algoritmo != NULL && strcmp(algoritmo, "FIFO") == 0)
-        {
-            quantum = 0;
-            log_info(logger, "## Algoritmo FIFO: timer de quantum deshabilitado");
-        }
-        else if (algoritmo != NULL && strcmp(algoritmo, "RR") == 0)
-        {
-            log_info(logger, "## Algoritmo RR: quantum=%d ms", quantum);
-        }
-        else if (algoritmo != NULL && strcmp(algoritmo, "HRRN") == 0)
-        {
-            log_info(logger, "## Algoritmo HRRN: estimacion_inicial=%d ms - alfa=%.2f",
-                     estimacion_inicial, hrrn_alfa);
-        }
-        else
-        {
-            log_error(logger, "## ALGORITMO_PLANIFICACION desconocido: %s",
-                      algoritmo != NULL ? algoritmo : "(null)");
-        }
-    }
-
     // cargar Jobs desde SCRIPTS= del config
-    extern int cargar_jobs_desde_config(t_config * config);
     cargar_jobs_desde_config(config);
+
     iniciar_servicios();
 
     if (argc >= 3 && argv[2] != NULL)
