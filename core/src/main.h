@@ -163,7 +163,9 @@ bool requiere_traducir(t_tipo_instruccion tipo ){
     }
 }
 
-void escribir_memoria_placa(uint32_t fd_placa, uint32_t JID, uint32_t dir, uint32_t* resultado){
+void escribir_memoria_placa(uint32_t fd_placa, uint32_t JID, uint32_t dir, uint32_t* resultado, t_log* logger);
+void escribir_memoria_placa(uint32_t fd_placa, uint32_t JID, uint32_t dir, uint32_t* resultado, t_log* logger){
+
     t_paquete* paquete = crear_paquete(ESCRIBIR_MEMORIA);
     agregar_uint32_a_paquete(paquete,JID);
     agregar_uint32_a_paquete(paquete,dir);
@@ -174,6 +176,9 @@ void escribir_memoria_placa(uint32_t fd_placa, uint32_t JID, uint32_t dir, uint3
 
     t_paquete* respuesta = recibir_paquete(fd_placa);
     destruir_paquete(respuesta);
+
+    log_info(logger, "## JID: %u - Acción: Escritura - Dirección Física: %u - Tamaño: %u",
+             JID, dir, (uint32_t) sizeof(uint32_t));
     return;
 }
 
@@ -196,5 +201,55 @@ uint32_t leer_memoria_placa(uint32_t fd_placa,uint32_t JID,uint32_t dir,t_log* l
     uint32_t direccion = buffer_leer_uint32(respuesta->buffer);
     destruir_paquete(respuesta);
 
+    log_info(logger, "## JID: %u - Acción: Lectura - Dirección Física: %u - Tamaño: %u",
+             JID, dir, (uint32_t) sizeof(uint32_t));
+
     return direccion;
+}
+
+/* ---------------------------------------------------------------------------
+ * RECEPCIÓN UNIFICADA DE PAQUETES DEL PLANIFICADOR
+ *
+ * Por el socket del Core, el Planificador manda dos cosas distintas:
+ *   1) la respuesta a las syscalls no bloqueantes (ALLOC, FREE, INIT_JOB)
+ *   2) la interrupción de quantum, que envía el hilo del timer del Planificador
+ *      en cualquier momento (puede caer justo mientras el Core espera la
+ *      respuesta de un ALLOC).
+ *
+ * Si el Core tomara la interrupción como si fuera la respuesta, leería una
+ * dirección lógica basura en el registro y además perdería el desalojo (nunca
+ * devolvería el contexto => el Job queda en EXEC para siempre).
+ *
+ * Por eso la interrupción se guarda como PENDIENTE y se sigue leyendo hasta
+ * encontrar la respuesta real; el Core la procesa en el Check Interrupt.
+ * ------------------------------------------------------------------------- */
+
+// Un paquete del Planificador que no era interrupción y todavía no se usó.
+static t_paquete* paquete_en_espera = NULL;
+
+// Devuelve el próximo paquete REAL del Planificador (respuesta a una syscall).
+// Si lo que llega es una interrupción, la deja pendiente y sigue leyendo.
+// Devuelve NULL si el Planificador se desconectó.
+t_paquete* recibir_respuesta_del_planificador(int fd_planificador, bool* interrupcion_pendiente, t_log* logger) {
+    if (paquete_en_espera != NULL) {
+        t_paquete* paquete = paquete_en_espera;
+        paquete_en_espera = NULL;
+        return paquete;
+    }
+
+    while (true) {
+        t_paquete* paquete = recibir_paquete(fd_planificador);
+        if (paquete == NULL) {
+            log_error(logger, "El Planificador se desconectó");
+            return NULL;
+        }
+
+        if (paquete->codigo_operacion == INTERRRUPCION_QUANTUM) {
+            *interrupcion_pendiente = true;
+            destruir_paquete(paquete);
+            continue;   // todavía no es la respuesta: seguimos esperando
+        }
+
+        return paquete;
+    }
 }

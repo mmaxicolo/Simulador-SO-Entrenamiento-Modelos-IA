@@ -8,6 +8,8 @@
 #include <readline/readline.h>
 #include <readline/history.h>
 
+extern int rl_catch_signals;
+
 void consola_cmd_info(void) {
     memoria_datos_cmd_info();
 }
@@ -18,6 +20,7 @@ void consola_cmd_tls(void) {
 
 void* consola_interactiva(void* arg) {
     (void)arg; // Evita warning de parámetro no usado
+    rl_catch_signals = 0;
 
     printf("\n=== Consola de PLACA iniciada ===\n");
     printf("Comandos disponibles: INFO, TLS, CLEAR, EXIT\n\n");

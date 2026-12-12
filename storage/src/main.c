@@ -78,6 +78,7 @@ static bool inicializar_entorno(const char* path_config, t_config** out_config, 
         log_error(*out_logger, "Fallo al inicializar el File System");
         return false;
     }
+        log_info(*out_logger, "## FS inicializado (volumen montado + journal recuperado)");
 
     return true;
 }

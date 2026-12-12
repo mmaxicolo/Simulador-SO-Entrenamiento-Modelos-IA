@@ -77,6 +77,9 @@ int main(int argc, char* argv[]) {
         destruir_paquete(paquete);
 
         bool job_en_ejecucion = true;
+        // Interrupción de quantum que llegó mientras el Core esperaba una
+        // respuesta del Planificador. Se consume en el Check Interrupt.
+        bool interrupcion_pendiente = false;
         
         while(job_en_ejecucion){
             // -------------------------------      FETCH       ------------------------------- 
@@ -118,7 +121,7 @@ int main(int argc, char* argv[]) {
 
             bool hubo_page_fault = false;
 
-            uint32_t dir_fisica[3];
+            uint32_t dir_fisica[3]= {0,0,0};
 
             if(requiere_traducir(decodificada->tipo)){                                                                  //requiere traduccion de dir. lógica a dir. física.
                 for(int i=1;i<=3;i++){
@@ -201,6 +204,7 @@ int main(int argc, char* argv[]) {
                 string_array_destroy(decodificada->parametros);
                 free(decodificada);
                 free(instruccion);
+                free(contexto);
                 continue; // Vuelve al inicio del while a aguardar el próximo Job
             }
             
@@ -256,40 +260,46 @@ int main(int argc, char* argv[]) {
                 case INS_FORWARD:  //FORWARD P0 P1 P2 BX
                 case INS_BACKWARD: //BACKWARD P0 P1 P2 BX
                 case INS_UPDATE:   //UPDATE P2 P3 P0
+                {
+                    // Las direcciones FISICAS ya fueron resueltas por la MMU en
+                    // la etapa DECODE: dir_fisica[0..2] <-> params[1..3].
+                    // Acá nunca hay que usar la dirección lógica.
+                    uint32_t df_pesos   = dir_fisica[0];   // params[1]
+                    uint32_t df_entrada = dir_fisica[1];   // params[2]
+                    uint32_t df_salida  = dir_fisica[2];   // params[3]
 
-                    char* reg_pesos = decodificada->parametros[1];      
-                    char* reg_entrada = decodificada->parametros[2];    
-                    char* reg_salida = decodificada->parametros[3];     
-
-                    uint32_t dir_pesos = *obtener_puntero_registro(contexto, reg_pesos);
-                    uint32_t dir_entrada = *obtener_puntero_registro(contexto, reg_entrada);
-                    uint32_t dir_salida = *obtener_puntero_registro(contexto, reg_salida);
-
-                    contexto->registros.E1 = leer_memoria_placa(fd_placa, contexto->JID, dir_pesos,logger);
-                    contexto->registros.E2 = leer_memoria_placa(fd_placa, contexto->JID, dir_entrada,logger);
+                    contexto->registros.E1 = leer_memoria_placa(fd_placa, contexto->JID, df_pesos, logger);
+                    contexto->registros.E2 = leer_memoria_placa(fd_placa, contexto->JID, df_entrada, logger);
+                    if (decodificada->tipo == INS_UPDATE) {
+                        contexto->registros.E3 = leer_memoria_placa(fd_placa, contexto->JID, df_salida, logger);
+                    }
 
                     if(decodificada->tipo == INS_FORWARD || decodificada->tipo == INS_BACKWARD){
-                        char* reg_acumulador = decodificada->parametros[4];     
+                        char* reg_acumulador = decodificada->parametros[4];
                         uint32_t* acumulador = obtener_puntero_registro(contexto, reg_acumulador);
                         *acumulador = (decodificada->tipo == INS_FORWARD) ? *acumulador + (contexto->registros.E1 * contexto->registros.E2) : *acumulador - (contexto->registros.E1 * contexto->registros.E2);
                         contexto->registros.E3 = *acumulador;
                     }
 
                     if(decodificada->tipo == INS_UPDATE){
+                        // E2 corresponde al registro de params[2] (estado) y
+                        // E3 al de params[3] (pesos): se escriben en SU marco.
                         contexto->registros.E2 = (contexto->registros.E1 + contexto->registros.E2) / 2;
                         contexto->registros.E3 = contexto->registros.E3 - contexto->registros.E2;
+                        escribir_memoria_placa(fd_placa, contexto->JID, df_entrada, &(contexto->registros.E2), logger);
                     }
 
-                    escribir_memoria_placa(fd_placa, contexto->JID, dir_salida, &(contexto->registros.E3));
+                    escribir_memoria_placa(fd_placa, contexto->JID, df_salida, &(contexto->registros.E3), logger);
 
                     // Notificar a la Placa para deslockear las páginas obtenidas previamente en este ciclo
                     t_paquete* deslock = crear_paquete(DESLOCKEAR_PAGINAS);
                     agregar_uint32_a_paquete(deslock, contexto->JID);
                     enviar_paquete(fd_placa, deslock);
                     destruir_paquete(deslock);
-                
-                break;
+                }
 
+                break;
+                
                 case INS_ALLOC:{
                     uint32_t* registro  = obtener_puntero_registro(contexto, decodificada->parametros[1]);
                     uint32_t  tamanio_alloc = atoi(decodificada->parametros[2]);
@@ -300,13 +310,23 @@ int main(int argc, char* argv[]) {
                     enviar_paquete(fd_planificador, paquete);
                     destruir_paquete(paquete);
                     
-                    t_paquete* respuesta = recibir_paquete(fd_planificador);
+                    t_paquete* respuesta = recibir_respuesta_del_planificador(fd_planificador, &interrupcion_pendiente, logger);
                     if (respuesta == NULL) {
                         log_error(logger, "Error al recibir respuesta de ALLOC del Planificador");
                         job_en_ejecucion = false;
+                        free(contexto);
                         break;
                     }
-                    
+
+                    if (respuesta->codigo_operacion != PLACA_OK) {
+                        log_error(logger, "## JID: %u - ALLOC falló: la Placa no pudo reservar %u bytes",
+                                  contexto->JID, tamanio_alloc);
+                        destruir_paquete(respuesta);
+                        job_en_ejecucion = false;
+                        free(contexto);
+                        break;
+                    }
+
                     uint32_t dir_logica = buffer_leer_uint32(respuesta->buffer);
                     destruir_paquete(respuesta);
 
@@ -330,6 +350,7 @@ int main(int argc, char* argv[]) {
 
                     if (bloques == NULL) {
                         job_en_ejecucion = false;
+                        free(contexto);
                         break; // No incrementa PC y sale del Job
                     }
 
@@ -371,12 +392,16 @@ int main(int argc, char* argv[]) {
                     enviar_paquete(fd_planificador, paquete);
                     destruir_paquete(paquete);
 
-                    t_paquete* respuesta = recibir_paquete(fd_planificador);
+                    t_paquete* respuesta = recibir_respuesta_del_planificador(fd_planificador, &interrupcion_pendiente, logger);
                     if (respuesta == NULL) {
                         log_error(logger, "Error al recibir respuesta de FREE del Planificador");
                         job_en_ejecucion = false;
                         free(contexto);
                         break;
+                    }
+                    if (respuesta->codigo_operacion != PLACA_OK) {
+                        log_error(logger, "## JID: %u - FREE falló: la Placa no pudo liberar el espacio",
+                                  contexto->JID);
                     }
                     destruir_paquete(respuesta);
 
@@ -433,7 +458,7 @@ int main(int argc, char* argv[]) {
 
                     t_list* bloques = traducir_rango_memoria(fd_placa, fd_planificador, contexto, *dir_log_check, *tamanio_check, tamanio_pagina, logger);
                     
-                    if (bloques == NULL) {job_en_ejecucion = false;   break;} // Si hubo Page Fault, traducir_rango_memoria ya notificó al Planificador y deslockeó
+                    if (bloques == NULL) {job_en_ejecucion = false; free(contexto); break;} // Si hubo Page Fault, traducir_rango_memoria ya notificó al Planificador y deslockeó
 
                     contexto->registros.PC++; //Incrementa el PC aca porque es bloqueante
 
@@ -485,10 +510,16 @@ int main(int argc, char* argv[]) {
                     agregar_uint32_a_paquete(paquete,contexto->JID);
                     enviar_paquete(fd_planificador,paquete);
                     destruir_paquete(paquete);
-                    t_paquete* respuesta = recibir_paquete(fd_planificador);
+                    t_paquete* respuesta = recibir_respuesta_del_planificador(fd_planificador, &interrupcion_pendiente, logger);
                     if (respuesta == NULL) {
-                        log_error(logger, "Error al recibir respuesta de lectura del Planificador");
-                        return 0;
+                        log_error(logger, "Error al recibir respuesta de INIT_JOB del Planificador");
+                        job_en_ejecucion = false;
+                        free(contexto);
+                        break;
+                    }
+                    if (respuesta->codigo_operacion != SYSCALL_INIT_JOB) {
+                        log_error(logger, "## JID: %u - INIT_JOB devolvió un código inesperado: %d",
+                                  contexto->JID, respuesta->codigo_operacion);
                     }
                     destruir_paquete(respuesta);
                 break;}
@@ -525,33 +556,49 @@ int main(int argc, char* argv[]) {
             if (!job_en_ejecucion) break;
 
             // -------------------------------   CHECK INTERRUPT  -------------------------------
-            uint8_t byte_peek;
-            int bytes_recibidos = recv(fd_planificador, &byte_peek, 1, MSG_PEEK | MSG_DONTWAIT);
+            bool hay_interrupcion = interrupcion_pendiente;
 
-            if (bytes_recibidos > 0) {
-                t_paquete* interrupt = recibir_paquete(fd_planificador);
-                if (interrupt != NULL && interrupt->codigo_operacion == INTERRRUPCION_QUANTUM) {
-                    log_info(logger, "## Interrupción recibida");
-                    t_paquete* paquete_liberado = crear_paquete(CORE_LIBERADO);
-                    agregar_uint32_a_paquete(paquete_liberado, contexto->JID);
-                    agregar_a_paquete(paquete_liberado, &contexto->registros, sizeof(t_contexto_ejecucion));
-                    enviar_paquete(fd_planificador, paquete_liberado);
-                    destruir_paquete(paquete_liberado);
+            if (!hay_interrupcion) {
+                uint8_t byte_peek;
+                int bytes_recibidos = recv(fd_planificador, &byte_peek, 1, MSG_PEEK | MSG_DONTWAIT);
+
+                if (bytes_recibidos > 0) {
+                    t_paquete* pendiente = recibir_paquete(fd_planificador);
+                    if (pendiente != NULL) {
+                        if (pendiente->codigo_operacion == INTERRRUPCION_QUANTUM) {
+                            hay_interrupcion = true;
+                            destruir_paquete(pendiente);      // <-- AGREGÁ ESTA LÍNEA
+                        } else {
+                            // No es una interrupción: no la perdemos. Queda en
+                            // espera para la próxima respuesta que necesite el Core.
+                            paquete_en_espera = pendiente;
+                        }
+                    }
+                }
+                else if (bytes_recibidos == 0) {
+                    log_error(logger, "El Planificador se desconectó durante la ejecución del Job %u", contexto->JID);
                     job_en_ejecucion = false;
                     free(contexto);
+                    break;
                 }
-                if (interrupt != NULL) destruir_paquete(interrupt);
             }
-            else if (bytes_recibidos == 0) {
-                log_error(logger, "El Planificador se desconectó durante la ejecución del Job %u", contexto->JID);
+
+            if (hay_interrupcion) {
+                log_info(logger, "## Interrupción recibida");
+                t_paquete* paquete_liberado = crear_paquete(CORE_LIBERADO);
+                agregar_uint32_a_paquete(paquete_liberado, contexto->JID);
+                agregar_a_paquete(paquete_liberado, &contexto->registros, sizeof(t_contexto_ejecucion));
+                enviar_paquete(fd_planificador, paquete_liberado);
+                destruir_paquete(paquete_liberado);
                 job_en_ejecucion = false;
                 free(contexto);
-                break;
-            } 
+            }
         }
 
     }
 
-    
+    config_destroy(config);
+    log_destroy(logger);
+
     return 0;
 }

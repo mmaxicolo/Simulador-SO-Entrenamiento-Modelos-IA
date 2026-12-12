@@ -47,6 +47,7 @@ pthread_mutex_t mutex_fd_placa = PTHREAD_MUTEX_INITIALIZER;
 
 // ---- Storage ----
 int fd_storage = -1;
+pthread_mutex_t mutex_fd_storage = PTHREAD_MUTEX_INITIALIZER;
 
 // ---- Configuración de los Servicios (usan el Loader, el Labeler y el Logger) ----
 char *path_datos = NULL;
@@ -55,6 +56,7 @@ char *path_reportes = NULL;
 
 int estimacion_inicial = 0;
 double hrrn_alfa = 0.5;
+bool es_hrrn = false;
 
 typedef struct
 {
@@ -83,6 +85,48 @@ static uint64_t now_ms(void)
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+}
+
+// HRRN: al terminar una ráfaga, recalcula la estimación de la próxima. Se llama ANTES de cambiarle el estado (todavía está en EXEC).
+static void actualizar_estimacion_hrrn(t_job *job)
+{
+    if (!es_hrrn || job == NULL || job->estado != JOB_EXEC)
+        return;
+
+    double rafaga_real = (double)(now_ms() - job->exec_start_ms);
+    job->estimacion_rafaga = hrrn_alfa * rafaga_real
+                           + (1.0 - hrrn_alfa) * job->estimacion_rafaga;
+}
+
+// HRRN: elige el índice de cola_ready con mayor (W + S) / S.
+// Se llama con mutex_cola_ready ya tomado.
+static int elegir_indice_hrrn(void)
+{
+    struct timeval ahora;
+    gettimeofday(&ahora, NULL);
+
+    int mejor_indice = 0;
+    double mejor_prioridad = -1.0;
+
+    for (int i = 0; i < list_size(cola_ready); i++)
+    {
+        t_job *j = list_get(cola_ready, i);
+
+        double espera = (ahora.tv_sec - j->timestamp_ready.tv_sec) * 1000.0
+                      + (ahora.tv_usec - j->timestamp_ready.tv_usec) / 1000.0;
+        double s = j->estimacion_rafaga > 0 ? j->estimacion_rafaga : 1.0;
+        double prioridad = (espera + s) / s;
+
+        log_info(logger, "## (%d) - Prioridad HRRN calculada: %.2f - Estimación próxima ráfaga: %.2f",
+                 j->jid, prioridad, j->estimacion_rafaga);
+
+        if (prioridad > mejor_prioridad)   // ">" estricto: en empate gana el que llegó antes
+        {
+            mejor_prioridad = prioridad;
+            mejor_indice = i;
+        }
+    }
+    return mejor_indice;
 }
 
 typedef struct
@@ -145,6 +189,7 @@ void *atender_cliente(void *arg)
         job_huerfano->fd_core_asignado = -1;
         deslockear_paginas_job(job_huerfano->jid);
 
+        actualizar_estimacion_hrrn(job_huerfano);
         t_estado_job estado_anterior = job_huerfano->estado;
         job_huerfano->estado = JOB_READY;
         gettimeofday(&job_huerfano->timestamp_ready, NULL);
@@ -229,7 +274,8 @@ t_job *planificar_corto_plazo(void)
         pthread_mutex_unlock(&mutex_cola_ready);
         return NULL;
     }
-    t_job *job = list_remove(cola_ready, 0);
+    int indice = es_hrrn ? elegir_indice_hrrn() : 0;
+    t_job *job = list_remove(cola_ready, indice);
     pthread_mutex_unlock(&mutex_cola_ready);
 
     // Acumula el tiempo que estuvo en READY (desde que entró hasta ahora).
@@ -270,6 +316,7 @@ void bloquear_job(t_job *job, t_motivo_liberacion motivo)
     pthread_mutex_lock(&mutex_cola_ready);
     list_remove_element(cola_ready, job);
     pthread_mutex_unlock(&mutex_cola_ready);
+    actualizar_estimacion_hrrn(job);
 
     t_estado_job estado_anterior = job->estado;
     job->estado = JOB_BLOCKED;
@@ -471,6 +518,27 @@ static t_paquete *pedir_a_placa(t_paquete *pedido)
     pthread_mutex_unlock(&mutex_fd_placa);
     return respuesta;
 }
+
+// Manda un pedido al Storage y espera su respuesta, todo bajo el mutex.
+// Devuelve NULL si no hay conexión o si el Storage se cayó.
+static t_paquete *pedir_a_storage(t_paquete *pedido)
+{
+    pthread_mutex_lock(&mutex_fd_storage);
+    if (fd_storage < 0)
+    {
+        pthread_mutex_unlock(&mutex_fd_storage);
+        return NULL;
+    }
+    if (!enviar_paquete(fd_storage, pedido))
+    {
+        pthread_mutex_unlock(&mutex_fd_storage);
+        return NULL;
+    }
+    t_paquete *respuesta = recibir_paquete(fd_storage);
+    pthread_mutex_unlock(&mutex_fd_storage);
+    return respuesta;
+}
+
 
 // Lee del paquete del Core la lista de pares [DF; Tamaño].
 t_list *leer_direcciones_fisicas(t_buffer *buffer)
@@ -692,6 +760,7 @@ t_job *crear_job(char *path_pseudocodigo)
     job->cantidad_transiciones_ready_exec = 0;
     job->tamano_max_memoria = 0;
     job->memoria_actual = 0;
+    job->estimacion_rafaga = estimacion_inicial;
     memset(&job->timestamp_admision, 0, sizeof(job->timestamp_admision));
     gettimeofday(&job->timestamp_new, NULL);
 
@@ -717,6 +786,15 @@ void finalizar_job(t_job *job, char *motivo_fin)
     pthread_mutex_lock(&mutex_todos_los_jobs);
     list_remove_element(todos_los_jobs, job);
     pthread_mutex_unlock(&mutex_todos_los_jobs);
+    // Lo saco de cualquier cola en la que esté, para que nadie quede apuntando al Job después del free().
+ 
+    pthread_mutex_lock(&mutex_cola_blocked);
+    list_remove_element(cola_blocked, job);
+    pthread_mutex_unlock(&mutex_cola_blocked);
+
+    pthread_mutex_lock(&mutex_cola_ready);
+    list_remove_element(cola_ready, job);
+    pthread_mutex_unlock(&mutex_cola_ready);
 
     t_estado_job estado_anterior = job->estado;
     job->estado = JOB_EXIT;
@@ -1041,9 +1119,102 @@ static void atender_syscall_de_servicio(int socket_core, t_paquete *paquete, t_t
     intentar_despachar();
 }
 
+
+// SAVE_CHECKPOINT: lee 'tamanio' bytes de la memoria del Job (en las DF  que mandó el Core) y se los manda al Storage para que los persista.
+
+static bool guardar_checkpoint_en_storage(t_job *job, char *nombre,
+                                          t_list *direcciones, uint32_t tamanio)
+{
+    void *datos = malloc(tamanio > 0 ? tamanio : 1);
+    if (!leer_memoria_job(job->jid, direcciones, datos))
+    {
+        log_error(logger, "## (%d) - No se pudo leer la memoria para el checkpoint %s",
+                  job->jid, nombre);
+        free(datos);
+        return false;
+    }
+
+    t_paquete *p = crear_paquete(STORAGE_GUARDAR_CHECKPOINT);
+    agregar_string_a_paquete(p, nombre);
+    agregar_uint32_a_paquete(p, tamanio);
+    agregar_a_paquete(p, datos, tamanio);
+    free(datos);
+
+    t_paquete *resp = pedir_a_storage(p);
+    destruir_paquete(p);
+
+    bool ok = (resp != NULL && resp->codigo_operacion == STORAGE_OK);
+    if (!ok)
+    {
+        log_error(logger, "## (%d) - El Storage no pudo guardar el checkpoint %s",
+                  job->jid, nombre);
+    }
+    destruir_paquete(resp);
+    return ok;
+}
+
+// LOAD_CHECKPOINT: le pide al Storage el contenido del checkpoint y lo escribe en la memoria del Job (en las DF que mandó el Core).
+static bool cargar_checkpoint_desde_storage(t_job *job, char *nombre,
+                                            t_list *direcciones, uint32_t tamanio)
+{
+    t_paquete *p = crear_paquete(STORAGE_CARGAR_CHECKPOINT);
+    agregar_string_a_paquete(p, nombre);
+
+    t_paquete *resp = pedir_a_storage(p);
+    destruir_paquete(p);
+
+    if (resp == NULL || resp->codigo_operacion != STORAGE_OK)
+    {
+        log_error(logger, "## (%d) - El Storage no pudo cargar el checkpoint %s",
+                  job->jid, nombre);
+        destruir_paquete(resp);
+        return false;
+    }
+
+    uint32_t tamanio_guardado = buffer_leer_uint32(resp->buffer);
+
+    // Si el checkpoint es más chico que lo pedido, el resto queda en 0.
+    // Si es más grande, se copia solo lo que entra en el rango del Job.
+    void *datos = calloc(1, tamanio > 0 ? tamanio : 1);
+    uint32_t a_copiar = (tamanio_guardado < tamanio) ? tamanio_guardado : tamanio;
+    buffer_leer_bytes(resp->buffer, datos, a_copiar);
+    destruir_paquete(resp);
+
+    bool ok = escribir_memoria_job(job->jid, direcciones, datos);
+    if (!ok)
+    {
+        log_error(logger, "## (%d) - No se pudo escribir en memoria el checkpoint %s",
+                  job->jid, nombre);
+    }
+    free(datos);
+    return ok;
+}
+// DELETE_CHECKPOINT: le pide al Storage que borre el checkpoint.
+// Si no existe, se informa pero el Job sigue.
+static bool eliminar_checkpoint_en_storage(t_job *job, char *nombre)
+{
+    t_paquete *p = crear_paquete(STORAGE_ELIMINAR_CHECKPOINT);
+    agregar_string_a_paquete(p, nombre);
+
+    t_paquete *resp = pedir_a_storage(p);
+    destruir_paquete(p);
+
+    bool ok = (resp != NULL && resp->codigo_operacion == STORAGE_OK);
+    if (!ok)
+    {
+        log_warning(logger, "## (%d) - No se pudo eliminar el checkpoint %s (no existe o Storage no disponible)",
+                    job->jid, nombre);
+    }
+    destruir_paquete(resp);
+    return ok;
+}
+
 static void atender_checkpoint(int socket_core, t_paquete *paquete,
                                op_code codigo, const char *nombre_syscall)
 {
+    // ----  Parseo: lo que manda el Core ----
+    // SAVE / LOAD: JID | contexto | nombre | cant_bloques | [DF, tam]...
+    // DELETE:      JID | contexto | nombre
     uint32_t jid = buffer_leer_uint32(paquete->buffer);
 
     t_job *job = obtener_job_del_paquete(socket_core, jid, true);
@@ -1054,29 +1225,7 @@ static void atender_checkpoint(int socket_core, t_paquete *paquete,
         return;
     }
 
-    if (codigo == SYSCALL_DELETE_CHECKPOINT)
-    {
-        char *nombre = buffer_leer_string(paquete->buffer);
-        if (nombre == NULL)
-        {
-            log_error(logger, "## DELETE_CHECKPOINT sin nombre válido");
-            return;
-        }
-
-        log_syscall(job, nombre_syscall);
-        job->cantidad_syscalls++;
-
-        bloquear_job(job, MOTIVO_SYSCALL_BLOQUEANTE);
-        free(nombre);
-
-        log_info(logger, "## (%d) - DELETE_CHECKPOINT delegado al Storage", job->jid);
-
-        desbloquear_job(job);
-        registrar_core_libre(socket_core);
-        intentar_despachar();
-        return;
-    }
-
+    // Los tres traen el contexto después del JID (incluido DELETE).
     t_contexto_ejecucion contexto;
     memset(&contexto, 0, sizeof(contexto));
     buffer_deserializar_contexto_job(paquete->buffer, &contexto);
@@ -1088,27 +1237,74 @@ static void atender_checkpoint(int socket_core, t_paquete *paquete,
         return;
     }
 
-    uint32_t tamanio = buffer_leer_uint32(paquete->buffer);
-    t_list *bloques = buffer_deserializar_bloques(paquete->buffer);
+    // SAVE y LOAD traen el rango de memoria. El tamaño no viene en el
+    // paquete: es la suma de los tamaños de cada bloque.
+    t_list *direcciones = NULL;
+    uint32_t tamanio = 0;
+    if (codigo != SYSCALL_DELETE_CHECKPOINT)
+    {
+        t_list *bloques = buffer_deserializar_bloques(paquete->buffer);
+        for (int i = 0; i < list_size(bloques); i++)
+        {
+            t_bloque_memoria *bloque = list_get(bloques, i);
+            tamanio += bloque->tamanio;
+        }
+        direcciones = convertir_rango_a_direcciones(bloques);
+        list_destroy_and_destroy_elements(bloques, free);
+    }
 
+    // ----  El Job se bloquea y el Core queda libre ----
     job->contexto = contexto;
     log_syscall(job, nombre_syscall);
     job->cantidad_syscalls++;
 
-    list_destroy_and_destroy_elements(bloques, free);
-
+    detener_timer_quantum(job->jid);
+    job->fd_core_asignado = -1;
     bloquear_job(job, MOTIVO_SYSCALL_BLOQUEANTE);
 
-    log_info(logger, "## (%d) - %s delegado al Storage: %s (%u bytes)",
-             job->jid, nombre_syscall, nombre, tamanio);
-    free(nombre);
-
-    deslockear_paginas_job(job->jid);
-
-    desbloquear_job(job);
     registrar_core_libre(socket_core);
     intentar_despachar();
+
+    // ----  La operación contra el Storage ----
+    bool ok = true;
+    const char *motivo_error = NULL;
+
+    if (codigo == SYSCALL_SAVE_CHECKPOINT)
+    {
+        ok = guardar_checkpoint_en_storage(job, nombre, direcciones, tamanio);
+        motivo_error = "CHECKPOINT_SIN_ESPACIO";
+    }
+    else if (codigo == SYSCALL_LOAD_CHECKPOINT)
+    {
+        ok = cargar_checkpoint_desde_storage(job, nombre, direcciones, tamanio);
+        motivo_error = "CHECKPOINT_INEXISTENTE";
+    }
+    else
+    {
+        // DELETE: si falla se informa (ya lo loguea la función), pero el Job sigue.
+        eliminar_checkpoint_en_storage(job, nombre);
+    }
+
+    free(nombre);
+    if (direcciones != NULL)
+        list_destroy_and_destroy_elements(direcciones, free);
+
+    // ----  Resultado: el Job vuelve a READY o se finaliza ----
+    if (!ok)
+    {
+        finalizar_job(job, (char *)motivo_error);
+    }
+    else
+    {
+        // El Core lockeó las páginas del rango al traducirlo: ya no hacen falta.
+        if (codigo != SYSCALL_DELETE_CHECKPOINT)
+            deslockear_paginas_job(job->jid);
+        desbloquear_job(job);
+    }
+
+    intentar_despachar();
 }
+
 
 // ---- Handler unificado de paquetes que llegan del Core ----
 static void manejar_paquete_del_core(int socket_core, t_paquete *paquete)
@@ -1139,8 +1335,7 @@ static void manejar_paquete_del_core(int socket_core, t_paquete *paquete)
         job->fd_core_asignado = -1;
         detener_timer_quantum((int)jid);
 
-        // El Core solo manda CORE_LIBERADO cuando lo interrumpio el
-        // quantum (ver Core main.c:460).
+        // El Core solo manda CORE_LIBERADO cuando lo interrumpio el Quantum
         if (quantum > 0)
         {
             log_info(logger, "## (%d) - Desalojado por fin de quantum", job->jid);
@@ -1151,6 +1346,7 @@ static void manejar_paquete_del_core(int socket_core, t_paquete *paquete)
         }
         log_info(logger, "## (%d) Pasa del estado EXEC al estado READY", job->jid);
 
+        actualizar_estimacion_hrrn(job);
         job->estado = JOB_READY;
         gettimeofday(&job->timestamp_ready, NULL);
         pthread_mutex_lock(&mutex_cola_ready);
@@ -1365,6 +1561,8 @@ static t_algoritmo_planificacion parsear_algoritmo(const char *algoritmo)
     }
     if (algoritmo != NULL && strcmp(algoritmo, "HRRN") == 0)
     {
+        es_hrrn = true;
+        quantum = 0;   // HRRN no desaloja: sin timer de quantum
         log_info(logger, "## Algoritmo HRRN: estimacion_inicial=%d ms - alfa=%.2f",
                  estimacion_inicial, hrrn_alfa);
         return ALGORITMO_HRRN;
@@ -1409,11 +1607,12 @@ int main(int argc, char *argv[])
         path_reportes = config_get_string_value(config, "PATH_REPORTES");
 
 
+    // ------------------------------- CONFIG ---------------------------------- //
+
     char *ip_storage = config_get_string_value(config, "IP_STORAGE");
     char *puerto_storage = config_get_string_value(config, "PUERTO_STORAGE");
     char *ip_placa = config_get_string_value(config, "IP_PLACA");
     char *puerto_placa = config_get_string_value(config, "PUERTO_PLACA");
-
     char *puerto = config_get_string_value(config, "PUERTO_ESCUCHA");
 
     // leer quantum del config (0 = FIFO, >0 = RR)
@@ -1449,7 +1648,15 @@ int main(int argc, char *argv[])
         agregar_string_a_paquete(paquete, "Planificador conectado a storage");
         enviar_paquete(fd_storage, paquete);
         destruir_paquete(paquete);
+    } 
+    else
+    {
+        log_error(logger, "## No se pudo conectar con el Storage");
+        if (fd_storage >= 0)
+            close(fd_storage);
+        fd_storage = -1;
     }
+    
 
     // LEVANTAR SERVIDOR
     int socket_servidor = iniciar_servidor(puerto);
@@ -1485,5 +1692,9 @@ int main(int argc, char *argv[])
         pthread_detach(hilo_cliente);
     }
 
+    config_destroy(config);
+    log_destroy(logger);
+
     return 0;
+    
 }

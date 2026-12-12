@@ -56,6 +56,7 @@ typedef struct {
     uint32_t tamano_max_memoria;
     uint32_t memoria_actual;
     uint32_t nro_pagina_fault; 
+    double estimacion_rafaga;
 
 } t_job;
 
