@@ -7,9 +7,11 @@
 #include <commons/string.h>
 #include <stdlib.h>
 #include <main.h>
+#include <signal.h>
 
 
-int main(int argc, char* argv[]) {
+int main(int argc, char* argv[]){
+    signal(SIGPIPE, SIG_IGN); // Ignorar señales SIGPIPE para evitar que el programa se cierre al enviar datos a un socket cerrado
 
     if ( argc < 3){
         fprintf(stderr,"Uso: %s [archivo.config]\n", argv[0]);
@@ -38,6 +40,9 @@ int main(int argc, char* argv[]) {
         agregar_string_a_paquete(paquete, "Core conectado al planificador");
         enviar_paquete(fd_planificador, paquete);
         destruir_paquete(paquete);
+    } else {
+        log_error(logger, "## No se pudo conectar al Planificador(%s:%s)", ip_planificador, puerto_planificador);
+        return EXIT_FAILURE;
     }
 
     int fd_placa = crear_conexion(ip_placa, puerto_placa);
@@ -47,6 +52,9 @@ int main(int argc, char* argv[]) {
         agregar_string_a_paquete(paquete, "Core conectado a la placa");
         enviar_paquete(fd_placa, paquete);
         destruir_paquete(paquete);
+    } else {
+        log_error(logger, "## No se pudo conectar a la Placa(%s:%s)", ip_placa, puerto_placa);
+        return EXIT_FAILURE;
     }
 
     // El config del Core no trae TAM_PAGINA: se lo pedimos a la Placa, que es su dueña.
