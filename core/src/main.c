@@ -193,6 +193,7 @@ int main(int argc, char* argv[]) {
                         log_error(logger, "## Código de operación desconocido de la Placa: %d", respuesta->codigo_operacion);
                         destruir_paquete(respuesta);
                         hubo_page_fault = true;
+                        job_en_ejecucion = false;
                     }
                     
 
