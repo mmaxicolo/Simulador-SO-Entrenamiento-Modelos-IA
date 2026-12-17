@@ -66,6 +66,10 @@ int main(int argc, char* argv[]) {
     memoria_datos_init(logger, tam_memoria, tam_pagina,algoritmo);
 
     int socket_servidor = iniciar_servidor(puerto);
+    if (socket_servidor < 0) {
+        log_error(logger, "## No se pudo tomar el puerto %s", puerto);
+        exit(EXIT_FAILURE);
+    }
     log_info(logger, "## Servidor placa conectado exitosamente. ");
 
     // Iniciar hilo de la consola interactiva (INFO / TLS)

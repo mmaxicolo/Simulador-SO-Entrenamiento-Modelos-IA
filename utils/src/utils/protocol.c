@@ -4,6 +4,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <errno.h>
+#include <sys/select.h>
+ #include <sys/time.h> 
 
 char* nombre_modulo(op_code codigo) {
     switch (codigo) {
@@ -19,16 +22,43 @@ char* nombre_modulo(op_code codigo) {
 
 int enviar_handshake(int socket, op_code codigo_modulo) {
     uint8_t codigo = (uint8_t)codigo_modulo;
+
     if (send(socket, &codigo, sizeof(uint8_t), 0) <= 0) {
+        fprintf(stderr, "Handshake: no se pudo enviar el modulo %s\n",
+                nombre_modulo(codigo_modulo));
+        return -1;
+    }
+
+    // Timeout esperando el OK. El recv de abajo no tiene timeout propio:
+    // si el otro modulo acepta la conexion pero nunca responde, el
+    // cliente quedaba colgado para siempre sin decir una palabra.
+    fd_set readable;
+    struct timeval tv;
+    FD_ZERO(&readable);
+    FD_SET(socket, &readable);
+    tv.tv_sec = 5;
+    tv.tv_usec = 0;
+
+    if (select(socket + 1, &readable, NULL, NULL, &tv) <= 0) {
+        fprintf(stderr, "Handshake: timeout de 5s esperando la respuesta de %s\n",
+                nombre_modulo(codigo_modulo));
         return -1;
     }
 
     uint8_t respuesta = 0;
     if (recv(socket, &respuesta, sizeof(uint8_t), MSG_WAITALL) <= 0) {
+        fprintf(stderr, "Handshake: no se pudo leer la respuesta de %s (%s)\n",
+                nombre_modulo(codigo_modulo), strerror(errno));
         return -1;
     }
 
-    return (respuesta == HANDSHAKE_OK) ? 0 : -1;
+    if (respuesta != HANDSHAKE_OK) {
+        fprintf(stderr, "Handshake: respuesta inesperada %d de %s (se esperaba HANDSHAKE_OK)\n",
+                respuesta, nombre_modulo(codigo_modulo));
+        return -1;
+    }
+
+    return 0;
 }
 
 op_code recibir_handshake(int socket_cliente) {

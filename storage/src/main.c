@@ -72,6 +72,14 @@ static bool inicializar_entorno(const char* path_config, t_config** out_config, 
     char* puerto = config_get_string_value(*out_config, "PUERTO_ESCUCHA");
     *out_socket_servidor = iniciar_servidor(puerto);
 
+    // Si el puerto ya lo tiene otro Storage, iniciar_servidor devuelve -1.
+    // Sin este chequeo el modulo seguia "vivo" sin escuchar: el kernel
+    // completaba el TCP y el Planificador se colgaba esperando el handshake.
+    if (*out_socket_servidor < 0) {
+        log_error(*out_logger, "## No se pudo tomar el puerto %s. Hay otro Storage usando ese puerto?", puerto);
+        return false;
+    }
+
     log_info(*out_logger, "## Servidor storage listo para recibir conexiones");
 
     if (!fs_init(*out_config, *out_logger)) {

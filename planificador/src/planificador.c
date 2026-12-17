@@ -1624,42 +1624,52 @@ int main(int argc, char *argv[])
 
     // ---------------------------------------------------------------------- //
 
-    // CONEXION A PLACA
+        // CONEXION A PLACA
     int fd_placa_local = crear_conexion(ip_placa, puerto_placa);
-    if (enviar_handshake(fd_placa_local, HANDSHAKE_PLANIFICADOR) == 0)
-    {
-        log_info(logger, "## Conectado a Placa exitosamente");
-        pthread_mutex_lock(&mutex_fd_placa);
-        fd_placa = fd_placa_local;
-        pthread_mutex_unlock(&mutex_fd_placa);
-
-        t_paquete *paquete = crear_paquete(MENSAJE);
-        agregar_string_a_paquete(paquete, "Planificador conectado a la placa");
-        enviar_paquete(fd_placa, paquete);
-        destruir_paquete(paquete);
+    if (fd_placa_local < 0) {
+        log_error(logger, "## No se pudo conectar con la Placa (%s:%s)", ip_placa, puerto_placa);
+        exit(EXIT_FAILURE);
     }
+    if (enviar_handshake(fd_placa_local, HANDSHAKE_PLANIFICADOR) != 0) {
+        log_error(logger, "## Handshake fallido con la Placa (%s:%s)", ip_placa, puerto_placa);
+        exit(EXIT_FAILURE);
+    }
+    log_info(logger, "## Conectado a Placa exitosamente");
+    pthread_mutex_lock(&mutex_fd_placa);
+    fd_placa = fd_placa_local;
+    pthread_mutex_unlock(&mutex_fd_placa);
+
+    t_paquete *paquete = crear_paquete(MENSAJE);
+    agregar_string_a_paquete(paquete, "Planificador conectado a la placa");
+    enviar_paquete(fd_placa, paquete);
+    destruir_paquete(paquete);
 
     // CONEXION A STORAGE
-    fd_storage = crear_conexion(ip_storage, puerto_storage);
-    if (enviar_handshake(fd_storage, HANDSHAKE_PLANIFICADOR) == 0)
-    {
-        log_info(logger, "## Conectado a Storage exitosamente");
-        t_paquete *paquete = crear_paquete(MENSAJE);
-        agregar_string_a_paquete(paquete, "Planificador conectado a storage");
-        enviar_paquete(fd_storage, paquete);
-        destruir_paquete(paquete);
-    } 
-    else
-    {
-        log_error(logger, "## No se pudo conectar con el Storage");
-        if (fd_storage >= 0)
-            close(fd_storage);
-        fd_storage = -1;
+    int fd_storage_local = crear_conexion(ip_storage, puerto_storage);
+    if (fd_storage_local < 0) {
+        log_error(logger, "## No se pudo conectar con el Storage (%s:%s)", ip_storage, puerto_storage);
+        exit(EXIT_FAILURE);
     }
-    
+    if (enviar_handshake(fd_storage_local, HANDSHAKE_PLANIFICADOR) != 0) {
+        log_error(logger, "## Handshake fallido con el Storage (%s:%s)", ip_storage, puerto_storage);
+        exit(EXIT_FAILURE);
+    }
+    log_info(logger, "## Conectado a Storage exitosamente");
+    pthread_mutex_lock(&mutex_fd_storage);
+    fd_storage = fd_storage_local;
+    pthread_mutex_unlock(&mutex_fd_storage);
+
+    t_paquete *paquete_storage = crear_paquete(MENSAJE);
+    agregar_string_a_paquete(paquete_storage, "Planificador conectado a storage");
+    enviar_paquete(fd_storage, paquete_storage);
+    destruir_paquete(paquete_storage);
 
     // LEVANTAR SERVIDOR
     int socket_servidor = iniciar_servidor(puerto);
+        if (socket_servidor < 0) {
+        log_error(logger, "## No se pudo tomar el puerto %s", puerto);
+        exit(EXIT_FAILURE);
+    }
     log_info(logger, "## Servidor planificador listo para recibir conexiones.");
 
     // cargar Jobs desde SCRIPTS= del config

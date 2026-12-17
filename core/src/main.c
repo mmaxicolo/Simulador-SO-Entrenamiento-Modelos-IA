@@ -32,30 +32,38 @@ int main(int argc, char* argv[]){
     uint32_t tamanio_pagina = 0;   // se usa recién en el Check 3
     if (config_has_property(config, "TAM_PAGINA"))  tamanio_pagina = config_get_int_value(config, "TAM_PAGINA");
     
-    //conexion a planificador y placa
+        //conexion a planificador y placa
     int fd_planificador = crear_conexion(ip_planificador, puerto_planificador);
-    if (enviar_handshake(fd_planificador, HANDSHAKE_CORE) == 0) {
-        log_info(logger, "## Conectado a Planificador exitosamente");
-        t_paquete* paquete = crear_paquete(MENSAJE);
-        agregar_string_a_paquete(paquete, "Core conectado al planificador");
-        enviar_paquete(fd_planificador, paquete);
-        destruir_paquete(paquete);
-    } else {
-        log_error(logger, "## No se pudo conectar al Planificador(%s:%s)", ip_planificador, puerto_planificador);
-        return EXIT_FAILURE;
+    if (fd_planificador < 0) {
+        log_error(logger, "## No se pudo conectar con el Planificador (%s:%s)",
+                  ip_planificador, puerto_planificador);
+        exit(EXIT_FAILURE);
     }
+    if (enviar_handshake(fd_planificador, HANDSHAKE_CORE) != 0) {
+        log_error(logger, "## Handshake fallido con el Planificador (%s:%s)",
+                  ip_planificador, puerto_planificador);
+        exit(EXIT_FAILURE);
+    }
+    log_info(logger, "## Conectado a Planificador exitosamente");
+    t_paquete* paquete = crear_paquete(MENSAJE);
+    agregar_string_a_paquete(paquete, "Core conectado al planificador");
+    enviar_paquete(fd_planificador, paquete);
+    destruir_paquete(paquete);
 
     int fd_placa = crear_conexion(ip_placa, puerto_placa);
-    if (enviar_handshake(fd_placa, HANDSHAKE_CORE) == 0) {
-        log_info(logger, "## Conectado a Placa exitosamente");
-        t_paquete* paquete = crear_paquete(MENSAJE);
-        agregar_string_a_paquete(paquete, "Core conectado a la placa");
-        enviar_paquete(fd_placa, paquete);
-        destruir_paquete(paquete);
-    } else {
-        log_error(logger, "## No se pudo conectar a la Placa(%s:%s)", ip_placa, puerto_placa);
-        return EXIT_FAILURE;
+    if (fd_placa < 0) {
+        log_error(logger, "## No se pudo conectar con la Placa (%s:%s)", ip_placa, puerto_placa);
+        exit(EXIT_FAILURE);
     }
+    if (enviar_handshake(fd_placa, HANDSHAKE_CORE) != 0) {
+        log_error(logger, "## Handshake fallido con la Placa (%s:%s)", ip_placa, puerto_placa);
+        exit(EXIT_FAILURE);
+    }
+    log_info(logger, "## Conectado a Placa exitosamente");
+    t_paquete* paquete_placa = crear_paquete(MENSAJE);
+    agregar_string_a_paquete(paquete_placa, "Core conectado a la placa");
+    enviar_paquete(fd_placa, paquete_placa);
+    destruir_paquete(paquete_placa);
 
     // El config del Core no trae TAM_PAGINA: se lo pedimos a la Placa, que es su dueña.
     t_paquete* pedido_tp = crear_paquete(SOLICITAR_TAM_PAGINA);
